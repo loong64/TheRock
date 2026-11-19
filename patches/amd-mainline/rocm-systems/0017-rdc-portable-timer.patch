@@ -1,0 +1,69 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: TheRock contributors <therockbot@amd.com>
+Date: Sun, 29 Nov 2026 18:00:00 +0800
+Subject: [PATCH] rdc: use monotonic timer on non-x86 hosts
+
+Keep the x86 TSC implementation for x86 and use the existing monotonic
+clock implementation for other architectures.
+
+---
+diff --git a/projects/rdc/rdc_libs/rdc/src/RdcPerfTimer.cc b/projects/rdc/rdc_libs/rdc/src/RdcPerfTimer.cc
+--- a/projects/rdc/rdc_libs/rdc/src/RdcPerfTimer.cc
++++ b/projects/rdc/rdc_libs/rdc/src/RdcPerfTimer.cc
+@@ -22,7 +22,9 @@
+ 
+ #include "rdc_lib/RdcPerfTimer.h"
+ 
++#if defined(__x86_64__) || defined(__i386__)
+ #include <x86intrin.h>
++#endif
+ 
+ namespace amd {
+ namespace rdc {
+@@ -58,7 +60,7 @@
+   }
+ 
+ // General Linux timing method
+-#ifndef _AMD
++#if !defined(_AMD) || (!defined(__x86_64__) && !defined(__i386__))
+   struct timespec s;
+   clock_gettime(CLOCK_MONOTONIC, &s);
+   _timers[index]->_start = (uint64_t)s.tv_sec * kNanosecondsPerSecond + (uint64_t)s.tv_nsec;
+@@ -83,7 +85,7 @@
+   }
+ 
+   // General Linux timing method
+-#ifndef _AMD
++#if !defined(_AMD) || (!defined(__x86_64__) && !defined(__i386__))
+   struct timespec s;
+   clock_gettime(CLOCK_MONOTONIC, &s);
+   n = (uint64_t)s.tv_sec * kNanosecondsPerSecond + (uint64_t)s.tv_nsec;
+@@ -97,7 +99,7 @@
+   n -= _timers[index]->_start;
+   _timers[index]->_start = 0;
+ 
+-#ifndef _AMD
++#if !defined(_AMD) || (!defined(__x86_64__) && !defined(__i386__))
+   _timers[index]->_clocks += n;
+ #else
+   // convert to ms
+@@ -141,6 +143,7 @@
+ }
+ 
+ uint64_t RdcPerfTimer::MeasureTSCFreqHz() {
++#if defined(__x86_64__) || defined(__i386__)
+   // Make a coarse interval measurement of TSC ticks for 1 gigacycles.
+   unsigned int unused;
+   uint64_t tscTicksEnd;
+@@ -158,6 +161,9 @@
+   uint64_t coarseIntervalNs = (coarseEndUs - coarseBeginUs) * 1000;
+   uint64_t tscIntervalTicks = tscTicksEnd - tscTicksBegin;
+   return (tscIntervalTicks * 10 + (coarseIntervalNs / 2)) / coarseIntervalNs;
++#else
++  return 0;
++#endif
+ }
+ 
+ }  // namespace rdc
+-- 
+2.39.5

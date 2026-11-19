@@ -1,0 +1,143 @@
+From 2a0f3876ef53f0c5988020c05dab62ad464bb508 Mon Sep 17 00:00:00 2001
+From: TheRock LoongArch <loongarch@localhost>
+Date: Sun, 29 Nov 2026 21:44:01 +0800
+Subject: [PATCH] rocprofiler-systems: build runtime on LoongArch
+
+---
+ .../source/lib/rocprof-sys-rt/CMakeLists.txt     |  8 ++++++--
+ .../source/lib/rocprof-sys-rt/cmake/dynsysname   |  3 +++
+ .../lib/rocprof-sys-rt/cmake/platform.cmake      |  5 +++++
+ .../source/lib/rocprof-sys-rt/src/RTcommon.c     |  5 +++++
+ .../source/lib/rocprof-sys-rt/src/RTlinux.c      |  4 +++-
+ .../rocprof-sys-rt/src/RTthread-loongarch64.c    | 16 ++++++++++++++++
+ 6 files changed, 38 insertions(+), 3 deletions(-)
+ create mode 100644 projects/rocprofiler-systems/source/lib/rocprof-sys-rt/src/RTthread-loongarch64.c
+
+diff --git a/projects/rocprofiler-systems/source/lib/rocprof-sys-rt/CMakeLists.txt b/projects/rocprofiler-systems/source/lib/rocprof-sys-rt/CMakeLists.txt
+index a65d182ef77..0eb737a7ee7 100644
+--- a/projects/rocprofiler-systems/source/lib/rocprof-sys-rt/CMakeLists.txt
++++ b/projects/rocprofiler-systems/source/lib/rocprof-sys-rt/CMakeLists.txt
+@@ -35,8 +35,12 @@ if(PLATFORM MATCHES linux)
+     )
+ endif()
+ 
+-list(APPEND _sources src/RTthread-x86-64.c src/RTtlsgetaddr-x86.S)
+-list(APPEND _static_sources src/RTstatic_ctors_dtors-x86.c)
++if(PLATFORM MATCHES loongarch64)
++    list(APPEND _sources src/RTthread-loongarch64.c)
++else()
++    list(APPEND _sources src/RTthread-x86-64.c src/RTtlsgetaddr-x86.S)
++    list(APPEND _static_sources src/RTstatic_ctors_dtors-x86.c)
++endif()
+ 
+ # We use gcc to compile the various assembly files, but cmake doesn't default to knowing
+ # that gcc can handle .S.
+diff --git a/projects/rocprofiler-systems/source/lib/rocprof-sys-rt/cmake/dynsysname b/projects/rocprofiler-systems/source/lib/rocprof-sys-rt/cmake/dynsysname
+index dc4678c47b5..a37db76b96b 100755
+--- a/projects/rocprofiler-systems/source/lib/rocprof-sys-rt/cmake/dynsysname
++++ b/projects/rocprofiler-systems/source/lib/rocprof-sys-rt/cmake/dynsysname
+@@ -31,6 +31,9 @@ if [ ${P/linux/} != ${P} ]; then
+     if [ ${P/ppc-/} != ${P} ]; then
+         PLATFORM=ppc32_linux
+     fi
++    if [ ${P/loongarch64-/} != ${P} ]; then
++        PLATFORM=loongarch64-unknown-linux
++    fi
+     if [ ${P/aarch64-/} != ${P} ]; then
+         PLATFORM=aarch64-unknown-linux
+     fi
+diff --git a/projects/rocprofiler-systems/source/lib/rocprof-sys-rt/cmake/platform.cmake b/projects/rocprofiler-systems/source/lib/rocprof-sys-rt/cmake/platform.cmake
+index cc96e061bf7..07d7f0ef355 100644
+--- a/projects/rocprofiler-systems/source/lib/rocprof-sys-rt/cmake/platform.cmake
++++ b/projects/rocprofiler-systems/source/lib/rocprof-sys-rt/cmake/platform.cmake
+@@ -14,6 +14,7 @@ set(VALID_PLATFORMS
+     ppc64_linux
+     x86_64-unknown-linux2.4
+     aarch64-unknown-linux
++    loongarch64-unknown-linux
+ )
+ 
+ if(NOT PLATFORM)
+@@ -89,6 +90,8 @@ elseif(PLATFORM MATCHES ppc64)
+     if(SYSPLATFORM MATCHES ppc64le)
+         list(APPEND CAP_DEFINES arch_ppc_little_endian)
+     endif()
++elseif(PLATFORM MATCHES loongarch64)
++    set(ARCH_DEFINES arch_loongarch64 arch_64bit)
+ elseif(PLATFORM MATCHES aarch64)
+     # set(ARCH_DEFINES aarch_64 arch_64bit)
+     set(ARCH_DEFINES arch_aarch64 arch_64bit)
+@@ -150,6 +153,8 @@ elseif(PLATFORM STREQUAL amd64-unknown-freebsd7.2)
+     set(OLD_DEFINES amd64_unknown_freebsd7_0)
+ elseif(PLATFORM STREQUAL i386-unknown-nt4.0)
+     set(OLD_DEFINES i386_unknown_nt4_0)
++elseif(PLATFORM STREQUAL loongarch64-unknown-linux)
++    set(OLD_DEFINES loongarch64_unknown_linux)
+ elseif(PLATFORM STREQUAL aarch64-unknown-linux)
+     set(OLD_DEFINES aarch64_unknown_linux)
+ else(PLATFORM STREQUAL i386-unknown-linux2.4)
+diff --git a/projects/rocprofiler-systems/source/lib/rocprof-sys-rt/src/RTcommon.c b/projects/rocprofiler-systems/source/lib/rocprof-sys-rt/src/RTcommon.c
+index 4fdc98743c2..cc6ddda006f 100644
+--- a/projects/rocprofiler-systems/source/lib/rocprof-sys-rt/src/RTcommon.c
++++ b/projects/rocprofiler-systems/source/lib/rocprof-sys-rt/src/RTcommon.c
+@@ -662,8 +662,13 @@ tc_lock_init(tc_lock_t* t)
+ int
+ tc_lock_unlock(tc_lock_t* t)
+ {
++#if defined(arch_loongarch64)
++    __atomic_store_n(&t->tid, (dyntid_t) DYNINST_INITIAL_LOCK_PID, __ATOMIC_RELAXED);
++    __atomic_store_n(&t->mutex, 0, __ATOMIC_RELEASE);
++#else
+     t->tid   = (dyntid_t) DYNINST_INITIAL_LOCK_PID;
+     t->mutex = 0;
++#endif
+     return 0;
+ }
+ 
+diff --git a/projects/rocprofiler-systems/source/lib/rocprof-sys-rt/src/RTlinux.c b/projects/rocprofiler-systems/source/lib/rocprof-sys-rt/src/RTlinux.c
+index aa296849ab5..e4c3e1734f5 100644
+--- a/projects/rocprofiler-systems/source/lib/rocprof-sys-rt/src/RTlinux.c
++++ b/projects/rocprofiler-systems/source/lib/rocprof-sys-rt/src/RTlinux.c
+@@ -378,6 +378,8 @@ DYNINST_am_initial_thread(dyntid_t tid)
+ // #warning "UC_PC: in aarch64, pc is not directly accessable."
+ // aarch64 pc is not one of 31 GPRs, but an independent reg
+ #        define UC_PC(x) x->uc_mcontext.pc
++#    elif defined(arch_loongarch64)
++#        define UC_PC(x) x->uc_mcontext.__pc
+ #    endif  // UC_PC
+ 
+ extern volatile unsigned long  dyninstTrapTableUsed;
+@@ -458,7 +460,7 @@ r_debugCheck(void)
+ #        define NUM_LIBRARIES_BITMASK_SIZE (1 + NUM_LIBRARIES / WORD_SIZE)
+ struct trap_mapping_header* all_headers[NUM_LIBRARIES];
+ 
+-#        if !defined(arch_x86_64) || defined(MUTATEE_32)
++#        if !defined(arch_64bit) || defined(MUTATEE_32)
+ typedef Elf32_Dyn ElfX_Dyn;
+ #        else
+ typedef Elf64_Dyn ElfX_Dyn;
+diff --git a/projects/rocprofiler-systems/source/lib/rocprof-sys-rt/src/RTthread-loongarch64.c b/projects/rocprofiler-systems/source/lib/rocprof-sys-rt/src/RTthread-loongarch64.c
+new file mode 100644
+index 00000000000..6585159f89d
+--- /dev/null
++++ b/projects/rocprofiler-systems/source/lib/rocprof-sys-rt/src/RTthread-loongarch64.c
+@@ -0,0 +1,16 @@
++/* Copyright (c) 2026 Dyninst contributors.
++ * SPDX-License-Identifier: LGPL-2.1-or-later */
++#include "src/RTthread.h"
++
++int tc_lock_lock(tc_lock_t *lock)
++{
++   const dyntid_t self = dyn_pthread_self();
++   if (__atomic_load_n(&lock->tid, __ATOMIC_RELAXED) == self)
++      return DYNINST_DEAD_LOCK;
++   while (__atomic_exchange_n(&lock->mutex, 1, __ATOMIC_ACQUIRE)) {
++      if (__atomic_load_n(&lock->tid, __ATOMIC_RELAXED) == self)
++         return DYNINST_DEAD_LOCK;
++   }
++   __atomic_store_n(&lock->tid, self, __ATOMIC_RELAXED);
++   return 0;
++}
+-- 
+2.47.3
+

@@ -1,0 +1,222 @@
+name: Linux LoongArch64 build and packages
+
+on:
+  push:
+    branches:
+      - '**'
+    tags:
+      - 'therock-*'
+  workflow_dispatch:
+    inputs:
+      gpu_family:
+        description: 'GPU family selection (for example gfx94x or all)'
+        type: string
+        default: gfx94x
+      package_version:
+        description: 'Package version override (empty uses the development version)'
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+# Every run uses the same persistent checkout and CMake build directories.
+concurrency:
+  group: therock-loongarch-local-build
+  cancel-in-progress: false
+
+env:
+  THEROCK_GPU_FAMILY: ${{ inputs.gpu_family || 'gfx94x' }}
+  THEROCK_RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+  THEROCK_PACKAGE_SUFFIX: ${{ github.run_id }}
+  CCACHE_CONFIGPATH: ${{ vars.THEROCK_RUNNER_WORKSPACE || '/home/runner/work/TheRock/TheRock' }}/.ccache/ccache.conf
+  CACHE_DIR: ${{ vars.THEROCK_RUNNER_WORKSPACE || '/home/runner/work/TheRock/TheRock' }}/.container-cache
+
+jobs:
+  build:
+    runs-on: [debian-13-loong64]
+    timeout-minutes: 7200
+    defaults:
+      run:
+        working-directory: ${{ vars.THEROCK_RUNNER_WORKSPACE || '/home/runner/work/TheRock/TheRock' }}
+    container:
+      image: ghcr.io/loong64/rocm/therock_build_manylinux_loongarch64
+      volumes:
+        - ${{ vars.THEROCK_RUNNER_WORKSPACE || '/home/runner/work/TheRock/TheRock' }}:${{ vars.THEROCK_RUNNER_WORKSPACE || '/home/runner/work/TheRock/TheRock' }}
+    outputs:
+      runner_name: ${{ steps.runner.outputs.name }}
+      package_version: ${{ steps.version.outputs.value }}
+    steps:
+      - name: Record runner
+        id: runner
+        run: echo "name=$RUNNER_NAME" >> "$GITHUB_OUTPUT"
+
+      - name: Synchronize existing checkout
+        run: |
+          set -euo pipefail
+          git config --global --add safe.directory "$PWD"
+          git config --global --add safe.directory "$PWD/*"
+          test -d .git || { echo 'The runner workspace must contain the existing TheRock checkout.' >&2; exit 1; }
+          origin=$(git remote get-url origin)
+          case "$origin" in
+            https://github.com/loong64/TheRock|https://github.com/loong64/TheRock.git|git@github.com:loong64/TheRock|git@github.com:loong64/TheRock.git) ;;
+            *) echo "Unexpected origin: $origin" >&2; exit 1 ;;
+          esac
+          git check-ref-format "$GITHUB_REF"
+          case "$GITHUB_REF" in
+            refs/heads/*) target_ref="refs/remotes/origin/${GITHUB_REF#refs/heads/}" ;;
+            refs/tags/*) target_ref="$GITHUB_REF" ;;
+            *) echo "Unsupported ref: $GITHUB_REF" >&2; exit 1 ;;
+          esac
+          git fetch --no-tags --no-recurse-submodules origin "+$GITHUB_REF:$target_ref"
+          if ! git cat-file -e "$GITHUB_SHA^{commit}" 2>/dev/null; then
+            git fetch --no-tags --no-recurse-submodules origin "$GITHUB_SHA"
+          fi
+          if [[ -n "$(git status --porcelain --untracked-files=no --ignore-submodules=all)" ]]; then
+            git stash push -m "loongarch-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+            echo 'Tracked local changes were preserved in git stash.'
+          fi
+          git -c submodule.recurse=false checkout --detach "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+
+      - name: Select package version
+        id: version
+        env:
+          MANUAL_PACKAGE_VERSION: ${{ inputs.package_version }}
+        run: |
+          set -euo pipefail
+          version="$MANUAL_PACKAGE_VERSION"
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            if [[ ! "$GITHUB_REF_NAME" =~ ^therock-([0-9]+)\.([0-9]+)(\.([0-9]+))?$ ]]; then
+              echo "Unsupported release tag: $GITHUB_REF_NAME" >&2
+              exit 1
+            fi
+            tag_version="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}"
+            tag_patch="${BASH_REMATCH[4]:-}"
+            version=$(python3 -c 'import json; print(json.load(open("version.json"))["rocm-version"])')
+            if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || [[ "$version" != "$tag_version".* ]] || [[ -n "$tag_patch" && "$version" != "$tag_version.$tag_patch" ]]; then
+              echo "Tag $GITHUB_REF_NAME does not match version.json: $version" >&2
+              exit 1
+            fi
+            if [[ -n "$MANUAL_PACKAGE_VERSION" && "$MANUAL_PACKAGE_VERSION" != "$version" ]]; then
+              echo "Tag builds require version $version; manual override does not match." >&2
+              exit 1
+            fi
+          fi
+          [[ "$version" != *$'\n'* && "$version" != *$'\r'* ]] || { echo 'Invalid package version' >&2; exit 1; }
+          printf 'value=%s\n' "$version" >> "$GITHUB_OUTPUT"
+          if [[ -n "$version" ]]; then
+            printf 'THEROCK_PACKAGE_VERSION=%s\n' "$version" >> "$GITHUB_ENV"
+          fi
+
+      - name: Install Python requirements
+        run: |
+          set -euo pipefail
+          python3 -m pip install -r requirements.txt
+
+      - name: Set up ccache
+        run: |
+          set -euo pipefail
+          python3 build_tools/setup_ccache.py --dir "$(dirname "$CCACHE_CONFIGPATH")" --local-path "$CACHE_DIR/ccache"
+
+      - name: Fetch sources and apply patches
+        run: |
+          set -euo pipefail
+          python3 build_tools/fetch_sources.py --patch-tag amd-mainline
+
+      - name: Build compiler-runtime
+        run: build_tools/hack/loongarch/build-stage.sh compiler-runtime
+
+      - name: Build runtime-tests
+        run: build_tools/hack/loongarch/build-stage.sh runtime-tests
+
+      - name: Build math-libs
+        run: build_tools/hack/loongarch/build-stage.sh math-libs
+
+      - name: Build comm-libs
+        run: build_tools/hack/loongarch/build-stage.sh comm-libs
+
+      - name: Build storage-libs
+        run: build_tools/hack/loongarch/build-stage.sh storage-libs
+
+      - name: Build debug-tools
+        run: build_tools/hack/loongarch/build-stage.sh debug-tools
+
+      - name: Build dctools-core
+        run: build_tools/hack/loongarch/build-stage.sh dctools-core
+
+      - name: Build profiler-apps
+        run: build_tools/hack/loongarch/build-stage.sh profiler-apps
+
+      - name: Build media-libs
+        run: build_tools/hack/loongarch/build-stage.sh media-libs
+
+  package:
+    needs: build
+    runs-on: [debian-13-loong64]
+    timeout-minutes: 1440
+    defaults:
+      run:
+        working-directory: ${{ vars.THEROCK_RUNNER_WORKSPACE || '/home/runner/work/TheRock/TheRock' }}
+    container:
+      image: ghcr.io/loong64/rocm/no_rocm_image_debian13
+      volumes:
+        - ${{ vars.THEROCK_RUNNER_WORKSPACE || '/home/runner/work/TheRock/TheRock' }}:${{ vars.THEROCK_RUNNER_WORKSPACE || '/home/runner/work/TheRock/TheRock' }}
+    env:
+      EXPECTED_RUNNER: ${{ needs.build.outputs.runner_name }}
+      THEROCK_PACKAGE_VERSION: ${{ needs.build.outputs.package_version }}
+      PYTHONDONTWRITEBYTECODE: '1'
+      HOME: /home/tester
+      PATH: /opt/py3/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+      THEROCK_OUTPUT_DIR: ${{ vars.THEROCK_RUNNER_WORKSPACE || '/home/runner/work/TheRock/TheRock' }}/ci-output/${{ github.run_id }}-${{ github.run_attempt }}
+      THEROCK_LOCAL_STAGING_DIR: ${{ vars.THEROCK_RUNNER_WORKSPACE || '/home/runner/work/TheRock/TheRock' }}/ci-output/${{ github.run_id }}-${{ github.run_attempt }}/staging
+    steps:
+      - name: Verify runner and checkout
+        run: |
+          set -euo pipefail
+          [[ "$RUNNER_NAME" == "$EXPECTED_RUNNER" ]] || { echo 'Packaging must run on the same runner as the build.' >&2; exit 1; }
+          git config --global --add safe.directory "$PWD"
+          git config --global --add safe.directory "$PWD/*"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+
+      - name: Install Python requirements
+        run: |
+          sudo mkdir -p /opt/py3
+          sudo chown 1000:1000 /opt/py3
+          uv venv --python 3.12 /opt/py3
+          uv pip install pyelftools boto3 jinja2 pyzstd
+
+      - name: Install System requirements
+        run: |
+          # Install the needed tools for creating rpm / deb packages
+          # Also install tools for creating repo files
+          sudo apt-get update
+          sudo apt-get install -y llvm
+          sudo apt-get install -y rpm debhelper-compat build-essential
+          sudo apt-get install -y dpkg-dev createrepo-c
+          sudo apt-get install -y patchelf
+
+      - name: Stage artifacts
+        run: |
+          set -euo pipefail
+          build_tools/hack/loongarch/build-stage.sh stage-artifacts all
+
+      - name: Package DEB
+        run: |
+          set -euo pipefail
+          build_tools/hack/loongarch/build-stage.sh package-deb
+
+      - name: Package RPM
+        run: |
+          set -euo pipefail
+          build_tools/hack/loongarch/build-stage.sh package-rpm
+
+      - name: Package tarballs
+        run: |
+          set -euo pipefail
+          build_tools/hack/loongarch/build-stage.sh package-tarball
+          printf 'Packages and logs: %s\n' "$THEROCK_OUTPUT_DIR"

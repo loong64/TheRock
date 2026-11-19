@@ -55,6 +55,13 @@ if(THEROCK_ENABLE_COMPILER)
     message(STATUS "Using stable amd-llvm revision info: Repo='${LLVM_SMREV_REPO}', Revision='${LLVM_SMREV_REVISION}'")
   endif()
 
+  # LoongArch uses IEEE binary128 long double via libc, without libquadmath.
+  if(CMAKE_SYSTEM_PROCESSOR MATCHES "^loongarch64$")
+    set(_flang_f128_math_lib "")
+  else()
+    set(_flang_f128_math_lib "libquadmath")
+  endif()
+
   therock_cmake_subproject_declare(amd-llvm
     USE_DIST_AMDGPU_TARGETS
     NO_INSTALL_RPATH  # See manual handling in the pre_hook.
@@ -115,7 +122,7 @@ if(THEROCK_ENABLE_COMPILER)
       -DLIBOMPTARGET_BUILD_DEVICE_FORTRT=${THEROCK_CONDITION_IS_NON_WINDOWS}
       -DOFFLOAD_EXTERNAL_PROJECT_UNIFIED_ROCR=${THEROCK_CONDITION_IS_NON_WINDOWS}
       -DLIBOMPTARGET_EXTERNAL_PROJECT_HSA_PATH=${THEROCK_ROCM_SYSTEMS_SOURCE_DIR}/projects/rocr-runtime
-      -DFLANG_RUNTIME_F128_MATH_LIB=libquadmath
+      "-DFLANG_RUNTIME_F128_MATH_LIB=${_flang_f128_math_lib}"
       -DRUNTIMES_amdgcn-amd-amdhsa_LLVM_ENABLE_PER_TARGET_RUNTIME_DIR=${THEROCK_CONDITION_IS_NON_WINDOWS}
       -DRUNTIMES_amdgcn-amd-amdhsa_LLVM_ENABLE_RUNTIMES=openmp
       # ASAN features.
