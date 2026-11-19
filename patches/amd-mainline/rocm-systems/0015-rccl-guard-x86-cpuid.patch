@@ -1,0 +1,39 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: TheRock contributors <therockbot@amd.com>
+Date: Sun, 29 Nov 2026 10:30:00 +0800
+Subject: [PATCH] rccl: guard x86-specific hypervisor detection
+
+The CPUID instruction and cpuid.h are specific to x86. Keep the BIOS
+check on all architectures and use the CPUID hypervisor bit where it is
+available; otherwise leave that bit clear.
+
+---
+diff --git a/projects/rccl/src/init.cc b/projects/rccl/src/init.cc
+--- a/projects/rccl/src/init.cc
++++ b/projects/rccl/src/init.cc
+@@ -78,7 +78,9 @@
+ #include "dda_all_reduce.h"
+ #include "ipc_init.h"
+ #include "fabric_init.h"
++#if defined(__i386__) || defined(__x86_64__)
+ #include <cpuid.h>
++#endif
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include "kernel_config.h"
+@@ -296,8 +298,11 @@ static ncclResult_t ncclInit() {
+   }
+   INFO(NCCL_INIT, "Kernel version: %s", verStr);
+   if (strstr(verStr, "cray") == NULL) {
+-    unsigned int eax, ebx, ecx, edx;
+-    if (!__get_cpuid(1, &eax, &ebx, &ecx, &edx)) ecx = 0; // cpuid not supported
++    unsigned int ecx = 0;
++#if defined(__i386__) || defined(__x86_64__)
++    unsigned int eax, ebx, edx;
++    if (!__get_cpuid(1, &eax, &ebx, &ecx, &edx)) ecx = 0;
++#endif
+     NCCLCHECK(ncclTopoGetStrFromSys("/sys/devices/virtual/dmi/id", "bios_version", strValue));
+       // Check BIOS string and hypervisor presence on ecx bit 31
+     if (strncmp("Hyper-V UEFI Release", strValue, 20) != 0 && (ecx & (1u << 31)) == 0) {
+-- 
+2.39.5
