@@ -1,0 +1,21 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: TheRock LoongArch <loongarch@localhost>
+Subject: [PATCH] rocwmma: avoid unsupported large code model on LoongArch
+
+LoongArch clang does not support -mcmodel=large. Use the default code
+model for the test binaries, as on AArch64.
+
+---
+--- a/projects/rocwmma/test/CMakeLists.txt
++++ b/projects/rocwmma/test/CMakeLists.txt
+@@ -38,7 +38,7 @@
+ endif()
+ 
+ string(TOLOWER "${CMAKE_SYSTEM_PROCESSOR}" PROCESSOR_LOWER)
+-if(NOT PROCESSOR_LOWER MATCHES "^(arm|aarch64)")
++if(NOT PROCESSOR_LOWER MATCHES "^(arm|aarch64|loongarch64)")
+     add_compile_options(-mcmodel=large)
+     add_link_options(-mcmodel=large)
+     if(NOT WIN32)
+-- 
+2.39.5

@@ -1,0 +1,40 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: TheRock contributors <therockbot@amd.com>
+Date: Sun, 29 Nov 2026 23:00:00 +0800
+Subject: [PATCH] rocprofiler-systems: apply TheRock Dyninst patches
+
+Apply TheRock's LoongArch Dyninst patch series after the nested source
+checkout and before configuring it, using the standard third-party
+patch helper.
+
+---
+diff --git a/projects/rocprofiler-systems/cmake/Packages.cmake b/projects/rocprofiler-systems/cmake/Packages.cmake
+--- a/projects/rocprofiler-systems/cmake/Packages.cmake
++++ b/projects/rocprofiler-systems/cmake/Packages.cmake
+@@ -444,6 +444,24 @@ if(ROCPROFSYS_BUILD_DYNINST)
+         REPO_BRANCH dyninst_13
+     )
+ 
++    if(ROCPROFSYS_BUILD_FOR_THEROCK AND CMAKE_HOST_SYSTEM_PROCESSOR STREQUAL "loongarch64")
++        get_filename_component(_therock_root "${PROJECT_SOURCE_DIR}/../../.." REALPATH)
++        set(_dyninst_patches "${_therock_root}/patches/third-party/dyninst")
++        set(_patch_helper "${_therock_root}/build_tools/patch_third_party_source.py")
++        if(NOT IS_DIRECTORY "${_dyninst_patches}" OR NOT EXISTS "${_patch_helper}")
++            message(FATAL_ERROR "TheRock Dyninst patch series or patch helper is missing")
++        endif()
++        find_package(Python3 REQUIRED COMPONENTS Interpreter)
++        execute_process(
++            COMMAND "${Python3_EXECUTABLE}" "${_patch_helper}" "${_dyninst_patches}"
++            WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}/external/dyninst"
++            RESULT_VARIABLE _dyninst_patch_result
++        )
++        if(NOT _dyninst_patch_result EQUAL 0)
++            message(FATAL_ERROR "Failed to apply TheRock Dyninst patches")
++        endif()
++    endif()
++
+     set(DYNINST_OPTION_PREFIX ON)
+     set(DYNINST_BUILD_DOCS OFF)
+     set(DYNINST_BUILD_RTLIB OFF)
+-- 
+2.39.5

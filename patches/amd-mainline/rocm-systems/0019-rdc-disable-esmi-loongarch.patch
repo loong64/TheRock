@@ -1,0 +1,63 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: TheRock contributors <therockbot@amd.com>
+Date: Sun, 29 Nov 2026 18:30:00 +0800
+Subject: [PATCH] rdc: disable unavailable AMD CPU metrics on LoongArch
+
+AMD SMI CPU interfaces are unavailable on LoongArch. Disable ESMI
+initialization there and return not supported for CPU metrics when ESMI
+is disabled. Preserve GPU metrics.
+
+---
+diff --git a/projects/rdc/CMakeLists.txt b/projects/rdc/CMakeLists.txt
+--- a/projects/rdc/CMakeLists.txt
++++ b/projects/rdc/CMakeLists.txt
+@@ -123,9 +123,6 @@
+ option(BUILD_SHARED_LIBS "Build shared library (.so) or not." ON)
+ 
+ option(BUILD_ESMI "Enable AMDSMI ESMI Library" ON)
+-if(BUILD_ESMI)
+-    add_definitions("-DENABLE_ESMI_LIB=1")
+-endif()
+ 
+ # Enable address sanitizer
+ set(ADDRESS_SANITIZER_DEFAULT OFF)
+@@ -155,6 +152,13 @@
+ # this must go after some CMAKE_* variables
+ project(${RDC} VERSION "${VERSION_STRING}" HOMEPAGE_URL "https://github.com/RadeonOpenCompute/rdc")
+ 
++if(CMAKE_SYSTEM_PROCESSOR STREQUAL "loongarch64")
++    set(BUILD_ESMI OFF)
++endif()
++if(BUILD_ESMI)
++    add_definitions("-DENABLE_ESMI_LIB=1")
++endif()
++
+ if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
+     set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -m64 -msse -msse2")
+ endif()
+diff --git a/projects/rdc/rdc_libs/rdc/src/RdcMetricFetcherImpl.cc b/projects/rdc/rdc_libs/rdc/src/RdcMetricFetcherImpl.cc
+--- a/projects/rdc/rdc_libs/rdc/src/RdcMetricFetcherImpl.cc
++++ b/projects/rdc/rdc_libs/rdc/src/RdcMetricFetcherImpl.cc
+@@ -1540,6 +1540,7 @@
+ 
+ rdc_status_t RdcMetricFetcherImpl::fetch_cpu_field_(uint32_t gpu_index, rdc_field_t field_id,
+                                                     rdc_field_value* value) {
++#ifdef ENABLE_ESMI_LIB
+   amdsmi_processor_handle processor_handle = {};
+   amdsmi_status_t ret = get_processor_handle_from_id(gpu_index, &processor_handle);
+ 
+@@ -1738,6 +1739,12 @@
+   }
+ 
+   return Smi2RdcError(static_cast<amdsmi_status_t>(value->status));
++#else
++  (void)gpu_index;
++  (void)field_id;
++  (void)value;
++  return RDC_ST_NOT_SUPPORTED;
++#endif
+ }
+ 
+ rdc_status_t RdcMetricFetcherImpl::fetch_smi_field(uint32_t gpu_index, rdc_field_t field_id,
+-- 
+2.39.5
