@@ -88,6 +88,13 @@ if(THEROCK_ENABLE_COMPILER)
     message(STATUS "Using stable amd-llvm revision info: Repo='${LLVM_SMREV_REPO}', Revision='${LLVM_SMREV_REVISION}'")
   endif()
 
+  # LoongArch uses IEEE binary128 long double via libc, without libquadmath.
+  if(CMAKE_SYSTEM_PROCESSOR MATCHES "^loongarch64$")
+    set(_flang_f128_math_lib "")
+  else()
+    set(_flang_f128_math_lib "libquadmath")
+  endif()
+
   therock_cmake_subproject_declare(amd-llvm
     USE_DIST_AMDGPU_TARGETS
     NO_INSTALL_RPATH  # See manual handling in the pre_hook.
@@ -146,7 +153,7 @@ if(THEROCK_ENABLE_COMPILER)
       -DCLANG_TOOL_CLANG_LINKER_WRAPPER_BUILD=${THEROCK_CONDITION_IS_NON_WINDOWS}
       -DOPENMP_ENABLE_LIBOMPTARGET=${THEROCK_CONDITION_IS_NON_WINDOWS}
       -DLIBOMPTARGET_BUILD_DEVICE_FORTRT=${THEROCK_CONDITION_IS_NON_WINDOWS}
-      -DFLANG_RUNTIME_F128_MATH_LIB=libquadmath
+      "-DFLANG_RUNTIME_F128_MATH_LIB=${_flang_f128_math_lib}"
       -DLLVM_ENABLE_PER_TARGET_RUNTIME_DIR=OFF
       # ASAN features.
       # Note that building AMDGPU ASAN extensions depends on various runtime headers
