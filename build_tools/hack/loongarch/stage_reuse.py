@@ -40,10 +40,11 @@ def save(directory, data):
     tmp.replace(directory / INDEX)
 
 
-def inventory(directory, stage, families):
+def inventory(directory, stage, families, *, generic=True):
     targets = expand_families(families, amdgpu_family_map(), strict=False)
+    groups = ["generic"] if generic else []
     files = find_available_artifacts(
-        TOPOLOGY.get_produced_artifacts(stage), ["generic", *families, *targets],
+        TOPOLOGY.get_produced_artifacts(stage), [*groups, *families, *targets],
         {p.name for p in directory.glob("*.tar.zst")},
     )
     return {
@@ -52,23 +53,47 @@ def inventory(directory, stage, families):
     }
 
 
+def valid(directory, expected, stage, families, verify_hashes, *, generic=True):
+    if not expected:
+        return False
+    try:
+        if inventory(directory, stage, families, generic=generic) != expected:
+            return False
+        if verify_hashes and any(
+            calculate_hash(directory / name, "sha256").hexdigest() != digest
+            for name, digest in expected.items()
+        ):
+            print(f"[STAGE-REUSE] Invalid checksum for {stage} {families} in {directory}")
+            return False
+        return True
+    except (OSError, IndexError) as exc:
+        print(f"[STAGE-REUSE] Cannot verify {stage} in {directory}: {exc}")
+        return False
+
+
 def available(directory, data, stages, *, verify_hashes=False):
     for stage in stages:
-        expected = data["stages"].get(stage)
-        if not expected:
-            continue
-        try:
-            if inventory(directory, stage, data["families"]) != expected:
-                continue
-            if verify_hashes and any(
-                calculate_hash(directory / name, "sha256").hexdigest() != digest
-                for name, digest in expected.items()
-            ):
-                print(f"[STAGE-REUSE] Invalid checksum for {stage} in {directory}")
-                continue
+        if valid(directory, data["stages"].get(stage), stage, data["families"], verify_hashes):
             yield stage
-        except (OSError, IndexError) as exc:
-            print(f"[STAGE-REUSE] Cannot verify {stage} in {directory}: {exc}")
+
+
+def available_math(directory, data, verify_hashes):
+    # Each family push can replace the shared generic archives.
+    records = data.get("math_families", {})
+    if not valid(directory, records.get("generic"), "math-libs", [], verify_hashes):
+        return []
+    return [
+        family for family in data["families"]
+        if valid(directory, records.get(family), "math-libs", [family], verify_hashes, generic=False)
+    ]
+
+
+def copy_stages(source, stages, families):
+    subprocess.run([
+        sys.executable, str(TOOLS / "artifact_manager.py"), "copy",
+        "--source-run-id", source, "--stage", ",".join(sorted(stages)),
+        "--amdgpu-families", ";".join(families), "--expand-family-to-targets",
+    ], check=True)
 
 
 def candidates(previous, current):
@@ -110,6 +135,7 @@ def prepare(root, dest, data):
                          reverse=True)
 
     selected = set()
+    math = []
     for index in indexes:
         if not index.is_file():
             sys.exit(f"No completed stages recorded in {index.parent}")
@@ -131,30 +157,43 @@ def prepare(root, dest, data):
             index.parent, old, eligible,
             verify_hashes=not requested and mode == StageReuseMode.REUSE_STAGE,
         ))
-        if requested - ready:
-            sys.exit(f"Missing or incomplete baseline stages: {sorted(requested - ready)}")
-        if not ready and not baseline:
+        partial = []
+        if "math-libs" in eligible - ready:
+            partial = available_math(index.parent, old, mode == StageReuseMode.REUSE_STAGE)
+        missing = requested - ready
+        if partial:
+            missing.discard("math-libs")
+        if missing:
+            sys.exit(f"Missing or incomplete baseline stages: {sorted(missing)}")
+        if not ready and not partial and not baseline:
             continue
         print(f"[STAGE-REUSE] {source}: {sorted(ready)} ({'manual' if requested else mode.value})")
+        if partial:
+            print(f"[STAGE-REUSE] math-libs families: {partial} ({'manual' if requested else mode.value})")
         if requested or mode == StageReuseMode.REUSE_STAGE:
             selected = ready
+            math = partial
         break
 
     dest.mkdir(parents=True)
     if selected:
-        subprocess.run([
-            sys.executable, str(TOOLS / "artifact_manager.py"), "copy",
-            "--source-run-id", source, "--stage", ",".join(sorted(selected)),
-            "--amdgpu-families", ";".join(data["families"]), "--expand-family-to-targets",
-        ], check=True)
+        copy_stages(source, selected, data["families"])
         for stage in selected:
             files = old["stages"][stage]
             for name, digest in files.items():
                 if calculate_hash(dest / name, "sha256").hexdigest() != digest:
                     sys.exit(f"Corrupt copied artifact: {name}")
             data["stages"][stage] = files
+    if "math-libs" in selected and "math_families" in old:
+        data["math_families"] = old["math_families"]
+    if math:
+        copy_stages(source, ["math-libs"], math)
+        data["math_families"] = {k: old["math_families"][k] for k in ["generic", *math]}
+        if available_math(dest, data, True) != math:
+            sys.exit("Incomplete or corrupt copied math-libs artifacts")
     save(dest, data)
     with open(os.environ["GITHUB_ENV"], "a") as env:
+        print("THEROCK_PREBUILT_MATH_FAMILIES=" + ",".join(math), file=env)
         print("THEROCK_PREBUILT_STAGES=" + ",".join(sorted(selected)), file=env)
     with open(os.environ["GITHUB_OUTPUT"], "a") as output:
         print("all=" + str(selected == STAGES).lower(), file=output)
@@ -179,13 +218,26 @@ if __name__ == "__main__":
         missing = STAGES - set(available(dest, data, STAGES, verify_hashes=True))
         if missing:
             sys.exit(f"Missing or incomplete stages before packaging: {sorted(missing)}")
+    elif len(sys.argv) == 3 and sys.argv[1] == "record-math":
+        family = sys.argv[2]
+        data = json.loads((dest / INDEX).read_text())
+        if family not in data["families"]:
+            sys.exit(f"Unexpected math-libs family: {family}")
+        records = data.setdefault("math_families", {})
+        records["generic"] = inventory(dest, "math-libs", [])
+        records[family] = inventory(dest, "math-libs", [family], generic=False)
+        if not records["generic"] or not records[family]:
+            sys.exit(f"Missing math-libs archives for {family}")
+        save(dest, data)
     elif len(sys.argv) == 3 and sys.argv[1] == "record" and sys.argv[2] in STAGES:
         stage = sys.argv[2]
         data = json.loads((dest / INDEX).read_text())
+        if stage == "math-libs" and available_math(dest, data, False) != data["families"]:
+            sys.exit("Incomplete math-libs family records")
         files = inventory(dest, stage, data["families"])
         if not files:
             sys.exit(f"No archives published for {stage}")
         data["stages"][stage] = files
         save(dest, data)
     else:
-        sys.exit("Usage: stage_reuse.py prepare | record STAGE | verify")
+        sys.exit("Usage: stage_reuse.py prepare | record STAGE | record-math FAMILY | verify")

@@ -8,7 +8,7 @@ stages=(compiler-runtime emulation runtime-tests math-libs comm-libs storage-lib
 
 usage() {
   local IFS='|'
-  echo "Usage: $0 {list-families|${stages[*]}|stage-artifacts [all|STAGE]|package-tarball|package-deb|package-rpm} [options...]" >&2
+  echo "Usage: $0 {list-families|${stages[*]}|stage-artifacts [all|STAGE]|package-tarball|package-whl|package-deb|package-rpm} [options...]" >&2
   exit 2
 }
 
@@ -28,7 +28,7 @@ archive_previous() {
 stage=$1
 shift
 case "$stage" in
-  stage-artifacts|package-tarball|package-deb|package-rpm) ;;
+  stage-artifacts|package-tarball|package-whl|package-deb|package-rpm) ;;
   list-families) [[ $# == 0 ]] || usage ;;
   *) [[ $# == 0 && -n "$stage" && "$stage" != *" "* && " ${stages[*]} " == *" $stage "* ]] || usage ;;
 esac
@@ -50,6 +50,7 @@ if [[ "$stage" == package-* ]]; then
   case "$type" in
     deb) tools=(dpkg-buildpackage dpkg-deb dh) ;;
     rpm) tools=(rpm rpmbuild) ;;
+    whl) tools=(patchelf) ;;
     tarball) tools=(tar gzip) ;;
   esac
   for tool in flock "${tools[@]}"; do
@@ -79,6 +80,26 @@ if [[ "$stage" == package-* ]]; then
       --stage all --amdgpu-families "$dist_families" --expand-family-to-targets \
       --platform linux --output-dir "$artifact_dir"
     [[ -d "$artifact_dir/artifacts" && -n "$(ls -A "$artifact_dir/artifacts")" ]] || { echo 'No artifacts were fetched.' >&2; exit 1; }
+    if [[ "$type" == whl ]]; then
+      package_version=$(python3 build_tools/hack/loongarch/versions.py wheel "$artifact_dir/artifacts")
+      archive_previous "$destination"
+      python3 build_tools/build_python_packages.py --artifact-dir "$artifact_dir/artifacts" \
+        --dest-dir "$destination" --version "$package_version" --linux-amdgpu-families "$dist_families" "$@"
+      # Mirror the official publication layout locally, without the S3 prefix.
+      PYTHONPATH="$root/build_tools${PYTHONPATH:+:$PYTHONPATH}" python3 - "$destination" <<'PY'
+import sys
+from pathlib import Path
+from _therock_utils.python_package_paths import plan_local_uploads
+
+root = Path(sys.argv[1])
+if (root / "dist").is_dir():
+    for plan in plan_local_uploads(root / "dist", "local", "core", "whl-next"):
+        target = root / Path(plan.dest.relative_path).relative_to("v5")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.hardlink_to(plan.source)
+PY
+      exit 0
+    fi
     native_version=$(python3 build_tools/hack/loongarch/versions.py "$type" "$artifact_dir/artifacts")
     archive_previous "$destination"
     mkdir -p "$destination"
@@ -190,6 +211,10 @@ PY
 if [[ "$stage" == math-libs ]]; then
   failed=()
   for family in "${selected_families[@]}"; do
+    if [[ "${THEROCK_STAGE_CI:-}" == 1 && ",${THEROCK_PREBUILT_MATH_FAMILIES:-}," == *",$family,"* ]]; then
+      echo "[STAGE-REUSE] Using copied math-libs artifacts for $family"
+      continue
+    fi
     # Calling run_one in an if condition disables errexit inside the subshell.
     set +e
     run_one "$build_root/math-libs-$family" "$family" "$family"
@@ -197,6 +222,8 @@ if [[ "$stage" == math-libs ]]; then
     set -e
     if (( result != 0 )); then
       failed+=("$family")
+    elif [[ "${THEROCK_STAGE_CI:-}" == 1 ]]; then
+      python3 build_tools/hack/loongarch/stage_reuse.py record-math "$family"
     fi
   done
   if (( ${#failed[@]} )); then
