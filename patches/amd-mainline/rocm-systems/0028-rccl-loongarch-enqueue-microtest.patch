@@ -1,0 +1,27 @@
+From 94725a6631b416d2b0080cad822255f1ac6b16d3 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?=E5=90=B4=E5=B0=8F=E7=99=BD?= <296015668@qq.com>
+Date: Tue, 29 Dec 2026 11:01:55 +0800
+Subject: [PATCH] rccl: allow section GC in the LoongArch enqueue microtest
+
+---
+ projects/rccl/test/host/CMakeLists.txt | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/projects/rccl/test/host/CMakeLists.txt b/projects/rccl/test/host/CMakeLists.txt
+index 215c89ea0e3..8cc97827f94 100644
+--- a/projects/rccl/test/host/CMakeLists.txt
++++ b/projects/rccl/test/host/CMakeLists.txt
+@@ -315,6 +315,10 @@ if(BUILD_TESTS)
+     PROPERTIES GENERATED TRUE)
+ 
+   add_executable(rccl-UnitTestsMicroEnqueue ${TEST_MICRO_ENQUEUE_SOURCE_FILES})
++  if(CMAKE_SYSTEM_PROCESSOR STREQUAL "loongarch64")
++    # LoongArch exception tables keep the unused ncclLaunchKernel and its unstubbed dependencies live.
++    set_property(SOURCE enqueue-test.cc APPEND PROPERTY COMPILE_OPTIONS -fno-exceptions)
++  endif()
+   target_include_directories(rccl-UnitTestsMicroEnqueue PRIVATE
+     ${CMAKE_CURRENT_SOURCE_DIR}
+     ${RCCL_COMMON_INCLUDE_DIRS}
+-- 
+2.47.3
+
