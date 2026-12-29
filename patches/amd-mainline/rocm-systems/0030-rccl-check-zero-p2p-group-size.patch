@@ -1,0 +1,47 @@
+From b013f41e357f596302a7dce92e0335a05dbf5a98 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?=E5=90=B4=E5=B0=8F=E7=99=BD?= <296015668@qq.com>
+Date: Tue, 29 Dec 2026 16:18:39 +0800
+Subject: [PATCH] rccl: reject zero P2P group size before division
+
+---
+ projects/rccl/src/init.cc            | 1 +
+ projects/rccl/test/host/init-test.cc | 6 ++----
+ 2 files changed, 3 insertions(+), 4 deletions(-)
+
+diff --git a/projects/rccl/src/init.cc b/projects/rccl/src/init.cc
+index 49f29b56111..0a354143220 100644
+--- a/projects/rccl/src/init.cc
++++ b/projects/rccl/src/init.cc
+@@ -1391,6 +1391,7 @@ NCCL_PARAM(GroupSize, "P2P_SCHEDULE_GROUP_SIZE", NCCL_MAX_DEV_WORK_P2P_PER_BATCH
+ static ncclResult_t ncclP2pSchedule(struct ncclComm* comm) {
+   struct ncclNodeRanks* nodeRanks = comm->nodeRanks;
+   int groupSize = (comm->nNodes > 1) ? ncclParamGroupSize() : comm->maxLocalRanks;
++  if (groupSize == 0) return ncclInvalidArgument;
+   for (int node = 0; node < comm->nNodes; node++) {
+     int localRanks = nodeRanks[node].localRanks;
+     if (localRanks % groupSize != 0 || localRanks < groupSize) groupSize = gcd(groupSize, nodeRanks[node].localRanks);
+diff --git a/projects/rccl/test/host/init-test.cc b/projects/rccl/test/host/init-test.cc
+index 239bcbc0b01..901007cca76 100644
+--- a/projects/rccl/test/host/init-test.cc
++++ b/projects/rccl/test/host/init-test.cc
+@@ -636,15 +636,13 @@ TEST_F(InitMicrotest, P2pSchedule_NegativeGroupSizeParam_FailsInAllocation) {
+   EXPECT_EQ(ncclSystemError, ncclP2pSchedule(c.get()));
+ }
+ 
+-// ERANGE is checked (param.cc:93-97) but the int64->int narrowing at :1313 is not, so GROUP_SIZE=0 or 2^32 SIGFPEs.
+-TEST_F(InitMicrotest, P2pSchedule_ZeroGroupSizeParam_DiesOnDivideByZero) {
++TEST_F(InitMicrotest, P2pSchedule_ZeroGroupSizeParam_ReturnsInvalidArgument) {
+   g_loadParam = [](const char* env, int64_t deft) {
+     return std::strcmp(env, "P2P_SCHEDULE_GROUP_SIZE") == 0 ? int64_t(0) : deft;
+   };
+   P2pScheduleComm c(/*nNodes=*/2, /*node=*/0, /*localRank=*/0, /*nRanks=*/8,
+                     /*maxLocalRanks=*/4, {4, 4});
+-  // Pin the signal: EXPECT_DEATH("") would also accept ::abort(), _exit(1) or a null deref at the same spot.
+-  EXPECT_EXIT(ncclP2pSchedule(c.get()), ::testing::KilledBySignal(SIGFPE), "");
++  EXPECT_EQ(ncclInvalidArgument, ncclP2pSchedule(c.get()));
+ }
+ 
+ TEST_F(InitMicrotest, P2pSchedule_SingleNode_BuildsFullSchedule) {
+-- 
+2.47.3
+
