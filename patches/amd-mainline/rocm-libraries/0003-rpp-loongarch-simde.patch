@@ -1,0 +1,149 @@
+From 404b5d5272a002826cb0aacdae5736d6a86d22ce Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?=E5=90=B4=E5=B0=8F=E7=99=BD?= <296015668@qq.com>
+Date: Wed, 30 Dec 2026 09:11:27 +0800
+Subject: [PATCH] rpp: use SIMDe for host intrinsics on LoongArch
+
+---
+ projects/rpp/CMakeLists.txt                          | 12 ++++++++++++
+ projects/rpp/api/rppdefs.h                           | 10 +++++++++-
+ .../include/common/cpu/rpp_cpu_simd_load_store.hpp   |  7 ++++++-
+ projects/rpp/src/modules/CMakeLists.txt              | 12 ++++++++++++
+ .../src/modules/tensor/cpu/kernel/median_filter.cpp  |  2 +-
+ 5 files changed, 40 insertions(+), 3 deletions(-)
+
+diff --git a/projects/rpp/CMakeLists.txt b/projects/rpp/CMakeLists.txt
+index ab7bbfeb68b..933cf2dc660 100644
+--- a/projects/rpp/CMakeLists.txt
++++ b/projects/rpp/CMakeLists.txt
+@@ -217,6 +217,11 @@ endif()
+ 
+ # set global compiler flags for the project
+ # -fPIC -- Generate position-independent code if possible.
++if(CMAKE_SYSTEM_PROCESSOR STREQUAL "loongarch64")
++    find_package(PkgConfig REQUIRED)
++    pkg_check_modules(SIMDE REQUIRED simde)
++    include_directories(SYSTEM ${SIMDE_INCLUDE_DIRS})
++else()
+ # -mavx2 -- Support MMX, SSE, SSE2, SSE3, SSSE3, SSE4.1, SSE4.2, AVX and AVX2 built-in functions and code generation.
+ # -mfma -- Support MMX, SSE, SSE2, SSE3, SSSE3, SSE4.1, SSE4.2, AVX and FMA built-in functions and code generation.
+ set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fPIC -mavx2 -mf16c -mfma")
+@@ -235,6 +240,7 @@ else()
+         add_definitions(-D__SSE4_1__)
+     endif()
+ endif()
++endif()
+ 
+ #Generate version info
+ configure_file(${CMAKE_CURRENT_SOURCE_DIR}/api/rpp_version.h.in ${CMAKE_CURRENT_BINARY_DIR}/rpp_version.h @ONLY)
+@@ -419,6 +425,12 @@ install(TARGETS ${PROJECT_NAME}
+     LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT runtime NAMELINK_COMPONENT dev)
+ install(TARGETS ${PROJECT_NAME} LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT asan)
+ 
++# rppdefs.h uses SIMD types in the public resampling window.
++if(CMAKE_SYSTEM_PROCESSOR STREQUAL "loongarch64")
++    install(DIRECTORY "${SIMDE_INCLUDEDIR}/simde" DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/${PROJECT_NAME}
++            COMPONENT dev FILES_MATCHING PATTERN "*.h")
++endif()
++
+ # install RPP include files -- {ROCM_PATH}/include/rpp
+ install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/api/
+         DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/${PROJECT_NAME}
+diff --git a/projects/rpp/api/rppdefs.h b/projects/rpp/api/rppdefs.h
+index 15911912cc3..cfdbae107db 100644
+--- a/projects/rpp/api/rppdefs.h
++++ b/projects/rpp/api/rppdefs.h
+@@ -45,7 +45,15 @@ SOFTWARE.
+ using halfhpp = half_float::half;
+ typedef halfhpp Rpp16f;
+ 
+-#if _WIN32
++#if defined(__loongarch__)
++// LSX and the SIMDe x86 aliases both declare __m128i with different element types.
++#define SIMDE_NO_NATIVE
++#define SIMDE_ENABLE_NATIVE_ALIASES
++#include "simde/x86/avx2.h"
++#include "simde/x86/f16c.h"
++#include "simde/x86/fma.h"
++#define _MM_FROUND_NO_EXC SIMDE_MM_FROUND_NO_EXC
++#elif _WIN32
+ #include <intrin.h>
+ #else
+ #include <immintrin.h>
+diff --git a/projects/rpp/src/include/common/cpu/rpp_cpu_simd_load_store.hpp b/projects/rpp/src/include/common/cpu/rpp_cpu_simd_load_store.hpp
+index a3db12bb497..1d92651dd41 100644
+--- a/projects/rpp/src/include/common/cpu/rpp_cpu_simd_load_store.hpp
++++ b/projects/rpp/src/include/common/cpu/rpp_cpu_simd_load_store.hpp
+@@ -30,7 +30,7 @@ SOFTWARE.
+ 
+ #if _WIN32
+ #include <intrin.h>
+-#else
++#elif !defined(__loongarch__)
+ #include <immintrin.h>
+ #include <smmintrin.h>
+ #include <x86intrin.h>
+@@ -219,6 +219,10 @@ union RppSIMD256 {
+     float f32[8];
+ };
+ 
++#if defined(__loongarch__)
++#define rpp_storeu_si32 simde_mm_storeu_si32
++#define rpp_storeu_si64 simde_mm_storeu_si64
++#else
+ inline void rpp_storeu_si32(void* __p, __m128i __b) {
+     struct __storeu_si32 {
+         int __v;
+@@ -232,6 +236,7 @@ inline void rpp_storeu_si64(void* __p, __m128i __b) {
+     } __attribute__((__packed__, __may_alias__));
+     ((struct __storeu_si64*)__p)->__v = ((__v2di)__b)[0];
+ }
++#endif
+ 
+ inline void rpp_pixel_check_0to1(__m256* p, Rpp32s numVectors) {
+     for (int i = 0; i < numVectors; i++) p[i] = _mm256_min_ps(_mm256_max_ps(p[i], avx_p0), avx_p1);
+diff --git a/projects/rpp/src/modules/CMakeLists.txt b/projects/rpp/src/modules/CMakeLists.txt
+index 53803faf74d..302da508ded 100644
+--- a/projects/rpp/src/modules/CMakeLists.txt
++++ b/projects/rpp/src/modules/CMakeLists.txt
+@@ -52,6 +52,9 @@ endfunction()
+ 
+ ## Disable FMA for tensor sources that require precise math behavior.
+ function(add_fma_property)
++    if(CMAKE_SYSTEM_PROCESSOR STREQUAL "loongarch64")
++        return()
++    endif()
+     set_source_files_properties(tensor/rppt_tensor_audio_augmentations.cpp
+                                 tensor/rppt_tensor_statistical_operations.cpp
+                                 tensor/cpu/kernel/non_silent_region_detection.cpp
+@@ -119,6 +122,15 @@ add_compile_options("-Wno-unused-result")
+ # Add library
+ add_library(${PROJECT_NAME} OBJECT ${Rpp_Source})
+ target_link_libraries(${PROJECT_NAME} PUBLIC HALF::half)
++if(CMAKE_SYSTEM_PROCESSOR STREQUAL "loongarch64")
++    # Select RPP's 256-bit code paths implemented by SIMDe.
++    target_compile_definitions(${PROJECT_NAME} PRIVATE __AVX2__)
++    # Avoid a Clang 24 LoongArch instruction selection crash in vectorized sincos_ps.
++    set_property(SOURCE tensor/cpu/kernel/fisheye.cpp
++                        tensor/cpu/kernel/noise_gaussian.cpp
++                        tensor/cpu/kernel/water.cpp
++                 APPEND PROPERTY COMPILE_OPTIONS -Xarch_host -fno-slp-vectorize)
++endif()
+ 
+ # Target settings
+ set_target_properties(${PROJECT_NAME} PROPERTIES POSITION_INDEPENDENT_CODE ON)
+diff --git a/projects/rpp/src/modules/tensor/cpu/kernel/median_filter.cpp b/projects/rpp/src/modules/tensor/cpu/kernel/median_filter.cpp
+index 079960c8e5a..c92c2c59366 100644
+--- a/projects/rpp/src/modules/tensor/cpu/kernel/median_filter.cpp
++++ b/projects/rpp/src/modules/tensor/cpu/kernel/median_filter.cpp
+@@ -25,7 +25,7 @@ SOFTWARE.
+ #include <type_traits>
+ 
+ #include "host_tensor_executors.hpp"
+-#if __AVX2__
++#if __AVX2__ && !defined(__loongarch__)
+ #include <immintrin.h>
+ #endif
+ 
+-- 
+2.47.3
+

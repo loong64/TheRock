@@ -5,6 +5,10 @@ if(THEROCK_ENABLE_RPP)
   ##############################################################################
   # rpp (ROCm Performance Primitives) library
   ##############################################################################
+  set(_rpp_build_deps rocm-half)
+  if(CMAKE_SYSTEM_PROCESSOR STREQUAL "loongarch64")
+    list(APPEND _rpp_build_deps therock-simde)
+  endif()
   therock_cmake_subproject_declare(rpp
     USE_DIST_AMDGPU_TARGETS
     BACKGROUND_BUILD
@@ -18,7 +22,7 @@ if(THEROCK_ENABLE_RPP)
     RUNTIME_DEPS
       hip-clr
     BUILD_DEPS
-      rocm-half
+      ${_rpp_build_deps}
     CMAKE_ARGS
       -DROCM_PATH=
       -DBACKEND=HIP
