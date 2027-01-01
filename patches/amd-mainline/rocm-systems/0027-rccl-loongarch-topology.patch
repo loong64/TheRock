@@ -1,0 +1,81 @@
+From 2866796a1145e67850d795499fcaa776a9b169b3 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?=E5=90=B4=E5=B0=8F=E7=99=BD?= <296015668@qq.com>
+Date: Sat, 26 Dec 2026 12:01:21 +0800
+Subject: [PATCH] rccl: recognize LoongArch CPU topology
+
+---
+diff --git a/projects/rccl/src/graph/paths.cc b/projects/rccl/src/graph/paths.cc
+index 66e465d2cbe..a27a4ae6f46 100644
+--- a/projects/rccl/src/graph/paths.cc
++++ b/projects/rccl/src/graph/paths.cc
+@@ -405,6 +405,8 @@ ncclResult_t ncclTopoCheckP2p(struct ncclComm* comm, struct ncclTopoSystem* syst
+   int arch, vendor, model;
+   NCCLCHECK(ncclTopoCpuType(system, &arch, &vendor, &model));
+   if (arch == NCCL_TOPO_CPU_ARCH_ARM) p2pLevel = PATH_PXB;
++  // Do not assume peer access across LoongArch CPU host bridges.
++  if (arch == NCCL_TOPO_CPU_ARCH_LOONGARCH) p2pLevel = PATH_PXB;
+   if (arch == NCCL_TOPO_CPU_ARCH_X86 && vendor == NCCL_TOPO_CPU_VENDOR_INTEL) {
+     p2pLevel = PATH_PXB;
+   }
+diff --git a/projects/rccl/src/graph/topo.cc b/projects/rccl/src/graph/topo.cc
+index a20a8e34b49..629485c5953 100644
+--- a/projects/rccl/src/graph/topo.cc
++++ b/projects/rccl/src/graph/topo.cc
+@@ -73,6 +73,12 @@ static ncclResult_t ncclTopoGetInterCpuBw(struct ncclTopoNode* cpu, float* bw) {
+     *bw = ARM_BW;
+     return ncclSuccess;
+   }
++  if (cpu->cpu.arch == NCCL_TOPO_CPU_ARCH_LOONGARCH) {
++    // Conservative initial estimate for uncharacterized inter-socket links,
++    // rather than the 5000 GB/s local memory-path sentinel.
++    *bw = LOONGARCH_BW;
++    return ncclSuccess;
++  }
+   if (cpu->cpu.arch == NCCL_TOPO_CPU_ARCH_X86 && cpu->cpu.vendor == NCCL_TOPO_CPU_VENDOR_INTEL) {
+     *bw = cpu->cpu.model == NCCL_TOPO_CPU_MODEL_INTEL_ERP ? ERP_QPI_BW :
+           cpu->cpu.model == NCCL_TOPO_CPU_MODEL_INTEL_SRP ? SRP_QPI_BW :
+@@ -833,6 +839,7 @@ ncclResult_t ncclTopoAddPci(struct ncclXmlNode* xmlPci, struct ncclTopoSystem* s
+ struct kvDict kvDictCpuArch[] = {{"x86_64", NCCL_TOPO_CPU_ARCH_X86},
+                                  {"arm64", NCCL_TOPO_CPU_ARCH_ARM},
+                                  {"ppc64", NCCL_TOPO_CPU_ARCH_POWER},
++                                 {"loongarch64", NCCL_TOPO_CPU_ARCH_LOONGARCH},
+                                  {NULL, NCCL_TOPO_CPU_ARCH_UNDEF}};
+ struct kvDict kvDictCpuVendor[] = {{"GenuineIntel", NCCL_TOPO_CPU_VENDOR_INTEL},
+                                    {"AuthenticAMD", NCCL_TOPO_CPU_VENDOR_AMD},
+diff --git a/projects/rccl/src/graph/topo.h b/projects/rccl/src/graph/topo.h
+index 0b5ea2dbfaf..15ba0b31f95 100644
+--- a/projects/rccl/src/graph/topo.h
++++ b/projects/rccl/src/graph/topo.h
+@@ -39,6 +39,7 @@
+ #define YONGFENG_ZPI_BW 9.0
+ #define P9_BW 32.0
+ #define ARM_BW 6.0
++#define LOONGARCH_BW 6.0 // Conservative estimate pending measured inter-socket topology
+ #define NET_BW 12.0           // 100Gbit
+ #define VEGA_XGMI_WIDTH 24.0
+ #define MI200_XGMI_WIDTH 36.0
+diff --git a/projects/rccl/src/graph/xml.cc b/projects/rccl/src/graph/xml.cc
+index dfb98409da3..dca3c18bc86 100644
+--- a/projects/rccl/src/graph/xml.cc
++++ b/projects/rccl/src/graph/xml.cc
+@@ -536,6 +536,8 @@ ncclResult_t ncclTopoGetXmlFromCpu(struct ncclXmlNode* cpuNode, struct ncclXml*
+     NCCLCHECK(xmlSetAttr(cpuNode, "arch", "ppc64"));
+ #elif defined(__aarch64__)
+     NCCLCHECK(xmlSetAttr(cpuNode, "arch", "arm64"));
++#elif defined(__loongarch64) || defined(__loongarch_lp64)
++    NCCLCHECK(xmlSetAttr(cpuNode, "arch", "loongarch64"));
+ #elif defined(__x86_64__) || defined(_M_X64) || defined(_M_AMD64)
+     NCCLCHECK(xmlSetAttr(cpuNode, "arch", "x86_64"));
+ #else
+diff --git a/projects/rccl/src/include/graph.h b/projects/rccl/src/include/graph.h
+index 4c7484d67c6..ef559fa40a9 100644
+--- a/projects/rccl/src/include/graph.h
++++ b/projects/rccl/src/include/graph.h
+@@ -97,6 +97,7 @@ ncclResult_t ncclTopoGetCpuAffinity(struct ncclTopoSystem* system, int rank, ncc
+ #define NCCL_TOPO_CPU_ARCH_POWER 2
+ #define NCCL_TOPO_CPU_ARCH_ARM 3
+ #define NCCL_TOPO_CPU_ARCH_MIXED 4
++#define NCCL_TOPO_CPU_ARCH_LOONGARCH 5
+ #define NCCL_TOPO_CPU_VENDOR_INTEL 1
+ #define NCCL_TOPO_CPU_VENDOR_AMD 2
+ #define NCCL_TOPO_CPU_VENDOR_ZHAOXIN 3

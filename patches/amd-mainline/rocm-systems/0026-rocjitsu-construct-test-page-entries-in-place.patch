@@ -1,0 +1,59 @@
+From 87c49d8c74a91df09969a24a3248805925c7ceed Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?=E5=90=B4=E5=B0=8F=E7=99=BD?= <296015668@qq.com>
+Date: Thu, 24 Dec 2026 12:25:39 +0800
+Subject: [PATCH] rocjitsu: construct wave debug test page entries in place
+
+Avoid moving a temporary HostExtentList into an empty page table entry. GCC 14 diagnoses the inactive vector alternative as maybe-uninitialized under -O3.
+---
+diff --git a/emulation/rocjitsu/tests/wave_debug_test.cpp b/emulation/rocjitsu/tests/wave_debug_test.cpp
+index 5bbb1759f38..c4d0edb4c0e 100644
+--- a/emulation/rocjitsu/tests/wave_debug_test.cpp
++++ b/emulation/rocjitsu/tests/wave_debug_test.cpp
+@@ -225,8 +225,8 @@ TEST(WaveDebugTest, UnmappedInstructionFetchReportsMemoryViolationAtBranchTarget
+   std::vector<uint8_t> kernel_page(amdgpu::GpuMemory::PAGE_SIZE);
+   KfdProcess::PageTable page_table;
+   util::DistributedSharedMutex page_table_mutex;
+-  page_table[kKernelAddr >> amdgpu::GpuMemory::PAGE_SHIFT] = {kernel_page.data(),
+-                                                              amdgpu::Mtype::RW};
++  page_table.try_emplace(kKernelAddr >> amdgpu::GpuMemory::PAGE_SHIFT, kernel_page.data(),
++                         amdgpu::Mtype::RW);
+   fx.gpu_mem.register_process(kProcessId, &page_table, &page_table_mutex);
+ 
+   fx.gpu_mem.write32(kKernelAddr, 0xBE801D00u, kProcessId); // s_setpc_b64 s[0:1]
+@@ -264,8 +264,8 @@ TEST(WaveDebugTest, UnmappedScalarLoadReportsMemoryViolationAfterInstruction) {
+   std::vector<uint8_t> kernel_page(amdgpu::GpuMemory::PAGE_SIZE);
+   KfdProcess::PageTable page_table;
+   util::DistributedSharedMutex page_table_mutex;
+-  page_table[kKernelAddr >> amdgpu::GpuMemory::PAGE_SHIFT] = {kernel_page.data(),
+-                                                              amdgpu::Mtype::RW};
++  page_table.try_emplace(kKernelAddr >> amdgpu::GpuMemory::PAGE_SHIFT, kernel_page.data(),
++                         amdgpu::Mtype::RW);
+   fx.gpu_mem.register_process(kProcessId, &page_table, &page_table_mutex);
+ 
+   fx.gpu_mem.write32(kKernelAddr, 0xC0020000u, kProcessId);     // s_load_dword s0, s[0:1]
+@@ -703,8 +703,8 @@ TEST(WaveDebugTest, DeclinedMemoryViolationStillIssuesTheAccess) {
+   std::vector<uint8_t> data_page(kPageSize);
+   KfdProcess::PageTable page_table;
+   util::DistributedSharedMutex page_table_mutex;
+-  page_table[kKernelAddr >> amdgpu::GpuMemory::PAGE_SHIFT] = {kernel_page.data(),
+-                                                              amdgpu::Mtype::RW};
++  page_table.try_emplace(kKernelAddr >> amdgpu::GpuMemory::PAGE_SHIFT, kernel_page.data(),
++                         amdgpu::Mtype::RW);
+   fx.gpu_mem.register_process(kProcessId, &page_table, &page_table_mutex);
+ 
+   fx.gpu_mem.write32(kKernelAddr, 0xC0020000u, kProcessId);     // s_load_dword s0, s[0:1]
+@@ -769,10 +769,11 @@ TEST(WaveDebugTest, ScalarLoadStraddlingIntoUnmappedPageReportsMemoryViolation)
+   std::vector<uint8_t> data_page(kPageSize);
+   KfdProcess::PageTable page_table;
+   util::DistributedSharedMutex page_table_mutex;
+-  page_table[kKernelAddr >> amdgpu::GpuMemory::PAGE_SHIFT] = {kernel_page.data(),
+-                                                              amdgpu::Mtype::RW};
++  page_table.try_emplace(kKernelAddr >> amdgpu::GpuMemory::PAGE_SHIFT, kernel_page.data(),
++                         amdgpu::Mtype::RW);
+   // Exactly one data page is mapped; the page above it deliberately is not.
+-  page_table[kDataAddr >> amdgpu::GpuMemory::PAGE_SHIFT] = {data_page.data(), amdgpu::Mtype::RW};
++  page_table.try_emplace(kDataAddr >> amdgpu::GpuMemory::PAGE_SHIFT, data_page.data(),
++                         amdgpu::Mtype::RW);
+   fx.gpu_mem.register_process(kProcessId, &page_table, &page_table_mutex);
+ 
+   fx.gpu_mem.write32(kKernelAddr, 0xC0060000u, kProcessId);     // s_load_dwordx2 s[0:1], s[0:1]

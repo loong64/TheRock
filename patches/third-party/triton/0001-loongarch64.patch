@@ -1,0 +1,141 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 9787d3e..866d11b 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -20,6 +20,7 @@ list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
+ 
+ option(TRITON_BUILD_PYTHON_MODULE "Build Python Triton bindings" OFF)
+ option(TRITON_BUILD_PROTON "Build the Triton Proton profiler" ON)
++option(TRITON_DOWNLOAD_NVIDIA_TOOLCHAIN "Download NVIDIA runtime toolchain artifacts" ON)
+ option(TRITON_BUILD_NVIDIA_GSAN_RUNTIME
+        "Build the CUDA/NVPTX GSan device runtime for the NVIDIA backend" ON)
+ option(TRITON_STABLE_ABI "Build with Python Stable ABI (abi3) for Python 3.12+" OFF)
+@@ -155,11 +156,19 @@ if(TRITON_BUILD_PYTHON_MODULE)
+       "${CMAKE_CURRENT_SOURCE_DIR}/cmake/nvidia-toolchain-version.json"
+   )
+   find_package(Python3 REQUIRED COMPONENTS Interpreter)
++  set(TRITON_RUNTIME_DEPENDENCY_ARGS "")
++  if(NOT TRITON_DOWNLOAD_NVIDIA_TOOLCHAIN)
++    if(TRITON_BUILD_NVIDIA_GSAN_RUNTIME OR TRITON_BUILD_PROTON)
++      message(FATAL_ERROR "NVIDIA toolchain-free builds require TRITON_BUILD_NVIDIA_GSAN_RUNTIME=OFF and TRITON_BUILD_PROTON=OFF")
++    endif()
++    list(APPEND TRITON_RUNTIME_DEPENDENCY_ARGS --skip-nvidia-toolchain)
++  endif()
+   execute_process(
+     COMMAND ${Python3_EXECUTABLE}
+             ${CMAKE_CURRENT_SOURCE_DIR}/python/build_helpers.py
+             download_and_copy_dependencies
+             ${TRITON_BUILD_HELPER_COMMON_ARGS}
++            ${TRITON_RUNTIME_DEPENDENCY_ARGS}
+     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+     COMMAND_ERROR_IS_FATAL ANY
+   )
+diff --git a/cmake/amd-llvm-info.json b/cmake/amd-llvm-info.json
+index bb4af05..8d020d4 100644
+--- a/cmake/amd-llvm-info.json
++++ b/cmake/amd-llvm-info.json
+@@ -4,6 +4,7 @@
+   "sha256sum": {
+     "almalinux-arm64": "98502a0592337199fa56d6091812c369656e82a22f7d27fb6894a897d99393d3",
+     "almalinux-x64": "2c5d6bb06336d0ccb31e32900f5679c2e92fed7453031a23c20213c2135d339f",
++    "anolis-loongarch64": "8a1792ddcac35b5c9b057970d31972d2843184a8510a39484860c740e64419c3",
+     "macos-arm64": "9dc3bba6cad47db8f7918f06d5c0434b9de9e377ae8c933321552c7bd34634a1",
+     "macos-x64": "f2528d1307e2e00f17773a84cb33921650f89a656c8422b0bd0f1308e88d019b",
+     "ubuntu-arm64": "c740820d7a9e422c125f43e6405bf8cb92b4b9d6d507ae20614092dcd3f57f94",
+diff --git a/cmake/llvm-info.json b/cmake/llvm-info.json
+index f65919a..a46b311 100644
+--- a/cmake/llvm-info.json
++++ b/cmake/llvm-info.json
+@@ -4,6 +4,7 @@
+   "sha256sum": {
+     "almalinux-arm64": "726267d5bfd397602fa54abc0e62f7991545fed87475f2be3a392e7d318c5eb5",
+     "almalinux-x64": "be672d053f209d94cf514fb48a0b964da1d99d96d2a2e76b829c40108f4d5ca7",
++    "anolis-loongarch64": "680de42d6eee09ed03fa71747fd4fc7c3b203bb67f57686bdee604715a884d5e",
+     "macos-arm64": "5ac8b4b41c5581ed8b25156ec1da37cbf19f50a78b3e4ebf664087b4718a42b1",
+     "macos-x64": "0e88f3f36c9c008f914a8cc8b4ef13ea914141e5232ca4a82375d04207a65a2a",
+     "ubuntu-arm64": "1c4585fd35622ee64a65d624734059f2d53ecafcf4bc64ac526b39d789c1469d",
+diff --git a/python/build_helpers.py b/python/build_helpers.py
+index d90da6a..36d843f 100644
+--- a/python/build_helpers.py
++++ b/python/build_helpers.py
+@@ -371,6 +371,12 @@ def get_json_package_info():
+     return Package("json", "", get_json_archive().url, "JSON_INCLUDE_DIR", "", "JSON_SYSPATH")
+ 
+ 
++def get_llvm_archive_base_url(system_suffix):
++    if system_suffix == "anolis-loongarch64":
++        return "https://github.com/loong64/triton/releases/download/llvm-builds"
++    return "https://oaitriton.blob.core.windows.net/public/llvm-builds"
++
++
+ def get_llvm_archive(system_suffix, llvm_info=None):
+     if llvm_info is None:
+         llvm_info_path = os.path.join(get_base_dir(), "cmake", "llvm-info.json")
+@@ -379,7 +385,7 @@ def get_llvm_archive(system_suffix, llvm_info=None):
+     rev = llvm_info["llvm_hash"][:8]
+     build_number = llvm_info["build_number"]
+     filename = f"llvm-{rev}-{system_suffix}-{build_number}.tar.gz"
+-    return DependencyArchive(f"https://oaitriton.blob.core.windows.net/public/llvm-builds/{filename}",
++    return DependencyArchive(f"{get_llvm_archive_base_url(system_suffix)}/{filename}",
+                              f"triton-llvm/{filename}", llvm_info["sha256sum"][system_suffix])
+ 
+ 
+@@ -406,6 +412,8 @@ def get_llvm_system_suffix(helper_args: BuildHelperArgs):
+             system_suffix = "almalinux-arm64"
+         elif arch == "arm64":
+             system_suffix = "ubuntu-arm64"
++        elif arch == "loongarch64":
++            system_suffix = "anolis-loongarch64"
+         elif arch == "x64":
+             vglibc = tuple(map(int, platform.libc_ver()[1].split(".")))
+             vglibc = vglibc[0] * 100 + vglibc[1]
+@@ -465,7 +473,7 @@ def get_amd_codegen_package_info(helper_args: BuildHelperArgs):
+     build_number = amd_llvm_info["build_number"]
+     name = f"amd-codegen-{revision}-{system_suffix}-{build_number}"
+     archive = DependencyArchive(
+-        f"https://oaitriton.blob.core.windows.net/public/llvm-builds/{name}.tar.gz",
++        f"{get_llvm_archive_base_url(system_suffix)}/{name}.tar.gz",
+         f"triton-llvm/{name}.tar.gz",
+         amd_llvm_info.get("sha256sum", {}).get(system_suffix),
+     )
+@@ -810,8 +818,10 @@ def get_nvidia_toolchain_packages():
+     ]
+ 
+ 
+-def download_and_copy_dependencies(helper_args: BuildHelperArgs):
++def download_and_copy_dependencies(helper_args: BuildHelperArgs, skip_nvidia_toolchain: bool = False):
+     download_and_copy_amd_codegen(helper_args)
++    if skip_nvidia_toolchain:
++        return
+ 
+     for package in get_nvidia_toolchain_packages():
+         download_and_copy(
+@@ -882,6 +892,7 @@ def main(argv=None):
+         help="Download and copy NVIDIA toolchain dependencies",
+     )
+     add_common_args(download_parser)
++    download_parser.add_argument("--skip-nvidia-toolchain", action="store_true", help="Do not download NVIDIA runtime artifacts")
+ 
+     write_vars_parser = subparsers.add_parser(
+         "write_thirdparty_cmake_vars",
+@@ -900,7 +911,7 @@ def main(argv=None):
+     parsed_args = parser.parse_args(argv)
+     helper_args = normalize_parsed_args(parsed_args)
+     if parsed_args.command == "download_and_copy_dependencies":
+-        download_and_copy_dependencies(helper_args)
++        download_and_copy_dependencies(helper_args, parsed_args.skip_nvidia_toolchain)
+     elif parsed_args.command == "write_thirdparty_cmake_vars":
+         write_thirdparty_cmake_vars(output=parsed_args.output, packages=parsed_args.packages, helper_args=helper_args)
+     if os.path.exists(helper_args.archives_path) and not check_env_flag("TRITON_CACHE_DEPENDENCY_DOWNLOADS"):
+diff --git a/setup.py b/setup.py
+index 2466aa3..2b6b145 100644
+--- a/setup.py
++++ b/setup.py
+@@ -350,6 +350,7 @@ class CMakeBuild(build_ext):
+         passthrough_args = [
+             "TRITON_BUILD_PROTON",
+             "TRITON_BUILD_NVIDIA_GSAN_RUNTIME",
++            "TRITON_DOWNLOAD_NVIDIA_TOOLCHAIN",
+             "TRITON_BUILD_WITH_CCACHE",
+             "TRITON_PARALLEL_LINK_JOBS",
+             "TRITON_OFFLINE_BUILD",

@@ -1,0 +1,1837 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 7d584cde..526fbec1 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -205,6 +205,25 @@ cpp_library(
+     $<BUILD_INTERFACE:asmjit>
+ )
+ 
++# Like the existing AVX/NEON targets, build each LoongArch ISA separately.
++if(CMAKE_SYSTEM_PROCESSOR STREQUAL "loongarch64")
++  include(CheckCXXCompilerFlag)
++  check_cxx_compiler_flag("-mlsx" CXX_LSX_FOUND)
++  check_cxx_compiler_flag("-mlasx" CXX_LASX_FOUND)
++  if(CXX_LSX_FOUND)
++    target_sources(fbgemm_generic PRIVATE src/LoongArchPackedGemmLSX.cc src/QuantUtilsLSX.cc src/LoongArchReduceLSX.cc)
++    set_source_files_properties(src/LoongArchPackedGemmLSX.cc src/QuantUtilsLSX.cc src/LoongArchReduceLSX.cc
++      PROPERTIES COMPILE_OPTIONS "-mlsx;-mno-lasx")
++    target_compile_definitions(fbgemm_generic PRIVATE FBGEMM_LOONGARCH_LSX)
++  endif()
++  if(CXX_LASX_FOUND)
++    target_sources(fbgemm_generic PRIVATE src/LoongArchPackedGemmLASX.cc src/QuantUtilsLASX.cc src/LoongArchReduceLASX.cc)
++    set_source_files_properties(src/LoongArchPackedGemmLASX.cc src/QuantUtilsLASX.cc src/LoongArchReduceLASX.cc
++      PROPERTIES COMPILE_OPTIONS "-mlasx")
++    target_compile_definitions(fbgemm_generic PRIVATE FBGEMM_LOONGARCH_LASX)
++  endif()
++endif()
++
+ set(fbgemm_targets)
+ 
+ ################################################################################
+diff --git a/bench/BenchUtils.h b/bench/BenchUtils.h
+index bd810808..23d002a2 100644
+--- a/bench/BenchUtils.h
++++ b/bench/BenchUtils.h
+@@ -7,6 +7,7 @@
+  */
+ 
+ #pragma once
++#include <atomic>
+ #include <chrono>
+ #include <functional>
+ #include <memory>
+@@ -72,8 +73,11 @@ NOINLINE float cache_evict(const T& vec) {
+   float dummy = 0.0f;
+   for (std::size_t i = 0; i < dataSize; i += CACHE_LINE_SIZE) {
+     dummy += data[i] * 1.0f;
+-#ifndef __aarch64__
++#if defined(__x86_64__) || defined(__i386__) || \
++    (defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86)))
+     _mm_mfence();
++#elif !defined(__aarch64__)
++    std::atomic_thread_fence(std::memory_order_seq_cst);
+ #endif
+ #ifndef _MSC_VER
+     asm volatile("" ::: "memory");
+diff --git a/include/fbgemm/FbgemmFPCommon.h b/include/fbgemm/FbgemmFPCommon.h
+index dd58e7c5..1d768583 100644
+--- a/include/fbgemm/FbgemmFPCommon.h
++++ b/include/fbgemm/FbgemmFPCommon.h
+@@ -123,7 +123,7 @@ void cblas_gemm_compute(
+     int num_threads) {
+   // ground truth
+   assert(cpuinfo_initialize());
+-#ifndef __aarch64__
++#if !defined(__aarch64__) && !defined(__loongarch__)
+   assert(cpuinfo_has_x86_fma3());
+   assert(cpuinfo_has_x86_f16c());
+ #endif
+diff --git a/include/fbgemm/OutputProcessing-inl.h b/include/fbgemm/OutputProcessing-inl.h
+index ec735955..d6d281c0 100644
+--- a/include/fbgemm/OutputProcessing-inl.h
++++ b/include/fbgemm/OutputProcessing-inl.h
+@@ -81,7 +81,7 @@ ReQuantizeOutput<FUSE_RELU, Q_GRAN, BIAS_TYPE, outT, inT, nextOPType>::f(
+   assert(
+       block.col_size <= ncol_per_group &&
+       "ReQuantizeOutput should be called at most 1 group at a time.");
+-#if defined(__aarch64__)
++#if defined(__aarch64__) || defined(__loongarch__)
+   // On aarch64, always use the generic implementation
+   constexpr bool kUseGenericImpl = true;
+ #else
+@@ -131,7 +131,7 @@ ReQuantizeOutput<FUSE_RELU, Q_GRAN, BIAS_TYPE, outT, inT, nextOPType>::f(
+       }
+     }
+ 
+-#if !defined(__aarch64__)
++#if !defined(__aarch64__) && !defined(__loongarch__)
+ 
+   } else if constexpr (
+       instSet == inst_set_t::avx2 || instSet == inst_set_t::avx512) {
+@@ -222,7 +222,7 @@ inline int ReQuantizeForFloat<FUSE_RELU, Q_GRAN, outT, inT, nextOPType>::f(
+   assert(
+       block.col_size <= ncol_per_group &&
+       "ReQuantizeOutput should be called at most 1 group at a time.");
+-#if defined(__aarch64__)
++#if defined(__aarch64__) || defined(__loongarch__)
+   // On aarch64, always use the generic implementation
+   constexpr bool kUseGenericImpl = true;
+ #else
+@@ -261,7 +261,7 @@ inline int ReQuantizeForFloat<FUSE_RELU, Q_GRAN, outT, inT, nextOPType>::f(
+       }
+     }
+ 
+-#if !defined(__aarch64__)
++#if !defined(__aarch64__) && !defined(__loongarch__)
+   } else if constexpr (
+       instSet == inst_set_t::avx2 || instSet == inst_set_t::avx512) {
+     bool b_symmetric =
+diff --git a/include/fbgemm/PackingTraits-inl.h b/include/fbgemm/PackingTraits-inl.h
+index 94a5f03e..92aefe69 100644
+--- a/include/fbgemm/PackingTraits-inl.h
++++ b/include/fbgemm/PackingTraits-inl.h
+@@ -45,6 +45,31 @@
+  * multiple of ROW_INTERLEAVE.
+  */
+ 
++// Reference packed GEMM for hosts without an ISA-specific JIT.
++template <Int8Type T, typename accT>
++struct PackingTraits<T, accT, inst_set_t::anyarch> {
++  static_assert(std::is_same_v<accT, int32_t> || std::is_same_v<accT, int16_t>);
++  static constexpr int MR{1};
++  static constexpr int NR_MIN{1};
++  static constexpr int NR{1};
++  static constexpr int MCB{32};
++  static constexpr int NCB{32};
++  static constexpr int KCB{256};
++  static constexpr int ROW_INTERLEAVE{std::is_same_v<accT, int16_t> ? 2 : 1};
++  static constexpr std::tuple<int, int, int> getCacheBlockParams() {
++    return {MCB, KCB, MR};
++  }
++  static constexpr std::tuple<int, int, int, int> getKernelParams() {
++    return {MCB, NCB, NR_MIN, NR};
++  }
++  static constexpr std::tuple<int, int, int> getMatrixPackAParams() {
++    return {MCB, KCB, ROW_INTERLEAVE};
++  }
++  static constexpr std::tuple<int, int, int> getMatrixPackBParams() {
++    return {KCB, NCB, ROW_INTERLEAVE};
++  }
++};
++
+ /**
+  * @brief Packing parameter specialization for accumulation into 32-bit
+  * integers.
+diff --git a/include/fbgemm/Utils.h b/include/fbgemm/Utils.h
+index 3de7a75b..b8fbe74d 100644
+--- a/include/fbgemm/Utils.h
++++ b/include/fbgemm/Utils.h
+@@ -61,7 +61,9 @@ enum class inst_set_t {
+   avx512_ymm,
+   avx512_vnni,
+   avx512_vnni_ymm,
+-  sve
++  sve,
++  lsx,
++  lasx
+ };
+ 
+ /**
+diff --git a/src/ExecuteKernelU8S8.cc b/src/ExecuteKernelU8S8.cc
+index a0c30024..dd2e443a 100644
+--- a/src/ExecuteKernelU8S8.cc
++++ b/src/ExecuteKernelU8S8.cc
+@@ -7,7 +7,13 @@
+  */
+ 
+ #include "./ExecuteKernelU8S8.h" // @manual
++#if defined(__loongarch__)
++#include "./LoongArchPackedGemm.h"
++#endif
+ #include <cpuinfo.h>
++#include <algorithm>
++#include <bit>
++#include <limits>
+ 
+ #ifdef FBGEMM_MEASURE_TIME_BREAKDOWN
+ double kernel_time = 0.0;
+@@ -48,7 +54,13 @@ ExecuteKernel<
+     throw std::runtime_error("Failed to initialize cpuinfo!");
+   }
+   if (params) {
+-    if (fbgemmHasAvx2Support()) {
++    if (fbgemmHasAvx2Support()
++#if defined(__loongarch__)
++        || fbgemmInstructionSet() == inst_set_t::anyarch
++        || fbgemmInstructionSet() == inst_set_t::lsx
++        || fbgemmInstructionSet() == inst_set_t::lasx
++#endif
++    ) {
+       mbSize_ = params->MCB;
+       nbSize_ = params->NCB;
+       nrMinSize_ = params->NR_MIN;
+@@ -95,6 +107,16 @@ ExecuteKernel<
+             typename packingAMatrix::accType,
+             inst_set_t::avx2>::getKernelParams();
+         break;
++#if defined(__loongarch__)
++      case inst_set_t::lsx:
++      case inst_set_t::lasx:
++      case inst_set_t::anyarch:
++        std::tie(mbSize_, nbSize_, nrMinSize_, nrSize_) = PackingTraits<
++            typename packingAMatrix::inpType,
++            typename packingAMatrix::accType,
++            inst_set_t::anyarch>::getKernelParams();
++        break;
++#endif
+ 
+       default:
+         assert(0 && "unknown architecure");
+@@ -138,7 +160,7 @@ void ExecuteKernel<
+     return;
+   }
+ 
+-  typename BaseType::jit_micro_kernel_fp fn;
++  typename BaseType::jit_micro_kernel_fp fn = nullptr;
+ 
+   const inst_set_t isa = fbgemmInstructionSet();
+   switch (isa) {
+@@ -206,6 +228,13 @@ void ExecuteKernel<
+           packedA_.numPackedCols());
+       break;
+ 
++#if defined(__loongarch__)
++    case inst_set_t::lsx:
++    case inst_set_t::lasx:
++    case inst_set_t::anyarch:
++      fn = nullptr;
++      break;
++#endif
+     default:
+       // TODO: Have default slower path
+       assert(0 && "unsupported architecture");
+@@ -266,6 +295,13 @@ void ExecuteKernel<
+                 accum, packed_rows_A, nc, packedA_.numPackedCols());
+             break;
+ 
++#if defined(__loongarch__)
++          case inst_set_t::lsx:
++          case inst_set_t::lasx:
++          case inst_set_t::anyarch:
++            fn = nullptr;
++            break;
++#endif
+           default:
+             // TODO: Have default slower path
+             assert(0 && "unsupported architecture");
+@@ -304,12 +340,76 @@ void ExecuteKernel<
+       leadingDim = nbSize_;
+     }
+ 
++#if defined(__loongarch__)
++    if (isa == inst_set_t::anyarch || isa == inst_set_t::lsx ||
++        isa == inst_set_t::lasx) {
++      using acc_t = typename packingAMatrix::accType;
++      const int ri = BaseType::blocking_params
++          ? BaseType::blocking_params->ROW_INTERLEAVE
++          : PackingTraits<uint8_t, acc_t, inst_set_t::anyarch>::ROW_INTERLEAVE;
++      const int kc = packedA_.numPackedCols();
++      // B is stored in row-interleaved panels; A is row-major within its block.
++      const int columns = std::min(nbSize_, NDim - jb * nbSize_);
++      LoongArchPackedGemmFn vector_kernel = nullptr;
++      if constexpr (std::is_same_v<acc_t, int32_t>) {
++        if (ri == 1) {
++#ifdef FBGEMM_LOONGARCH_LSX
++          if (isa == inst_set_t::lsx) vector_kernel = loongarchPackedGemmLsx;
++#endif
++#ifdef FBGEMM_LOONGARCH_LASX
++          if (isa == inst_set_t::lasx) vector_kernel = loongarchPackedGemmLasx;
++#endif
++        }
++      }
++      if (vector_kernel) {
++        vector_kernel(aBuf, bBuf, C_buffer_start, packed_rows_A, columns,
++                      kc, packedA_.blockColSize(), nbSize_, leadingDim, accum);
++      } else {
++      auto bval = [&](int k, int j) {
++        return static_cast<int32_t>(
++            bBuf[(k / ri) * nbSize_ * ri + j * ri + (k % ri)]);
++      };
++      auto sat16 = [](int32_t x) {
++        return std::clamp(x, static_cast<int32_t>(INT16_MIN),
++                            static_cast<int32_t>(INT16_MAX));
++      };
++      for (int i = 0; i < packed_rows_A; ++i) {
++        for (int j = 0; j < columns; ++j) {
++          uint32_t sum = accum
++              ? std::bit_cast<uint32_t>(C_buffer_start[i * leadingDim + j])
++              : 0;
++          if constexpr (std::is_same_v<acc_t, int16_t>) {
++            int32_t partial = 0;
++            for (int k = 0; k < kc; k += 2) {
++              int32_t pair = static_cast<int32_t>(
++                  aBuf[i * packedA_.blockColSize() + k]) * bval(k, j);
++              if (k + 1 < kc) {
++                pair += static_cast<int32_t>(
++                    aBuf[i * packedA_.blockColSize() + k + 1]) * bval(k + 1, j);
++              }
++              partial = sat16(partial + sat16(pair));
++            }
++            sum += static_cast<uint32_t>(partial);
++          } else {
++            for (int k = 0; k < kc; ++k) {
++              sum += static_cast<uint32_t>(static_cast<int32_t>(
++                  aBuf[i * packedA_.blockColSize() + k]) * bval(k, j));
++            }
++          }
++          C_buffer_start[i * leadingDim + j] = std::bit_cast<int32_t>(sum);
++        }
++      }
++      }
++    } else
++#endif
++    {
+     fn(aBuf,
+        bBuf,
+        bBuf_pf,
+        C_buffer_start,
+        packedA_.numPackedCols(),
+        leadingDim);
++    }
+ 
+ #ifdef FBGEMM_MEASURE_TIME_BREAKDOWN
+     t_end = std::chrono::high_resolution_clock::now();
+@@ -341,9 +441,16 @@ void ExecuteKernel<
+               ldc_,
+               ldc_);
+         } else {
++#if defined(__loongarch__)
++          outputProcess_.template f<inst_set_t::anyarch>(
++              matC_, C_buffer_row_start + jb_begin * nbSize_,
++              {row_start_A, packed_rows_A, static_cast<int>(NDim * group + jb_begin * nbSize_), nSize},
++              ldc_, ldc_);
++#else
+           // TODO: Have default slower path
+           assert(0 && "unsupported architecure");
+           throw std::runtime_error("unsupported architecure");
++#endif
+         }
+       }
+ 
+@@ -363,9 +470,16 @@ void ExecuteKernel<
+               ldc_,
+               leadingDim);
+         } else {
++#if defined(__loongarch__)
++          outputProcess_.template f<inst_set_t::anyarch>(
++              matC_, C_tile_.data(),
++              {row_start_A, packed_rows_A, NDim * group + jb * nbSize_, packedB_.lastBcol()},
++              ldc_, leadingDim);
++#else
+           // TODO: Have default slower path
+           assert(0 && "unsupported architecure");
+           throw std::runtime_error("unsupported architecure");
++#endif
+         }
+       }
+     } // output processing
+diff --git a/src/Fbgemm.cc b/src/Fbgemm.cc
+index ee737615..9da367c3 100644
+--- a/src/Fbgemm.cc
++++ b/src/Fbgemm.cc
+@@ -51,11 +51,13 @@ void fbgemmPacked(
+   if (!cpuinfo_initialize()) {
+     throw std::runtime_error("Failed to initialize cpuinfo!");
+   }
++#if !defined(__loongarch__)
+   if ((!fbgemmHasAvx512VnniSupport() && !fbgemmHasAvx512Support() &&
+        !fbgemmHasAvx2Support())) {
+     assert(0 && "unknown architecure");
+     throw std::runtime_error("unknown architecure");
+   }
++#endif
+ 
+   int64_t MCB = 0;
+   int KCB = 0;
+@@ -102,6 +104,16 @@ void fbgemmPacked(
+             typename packingAMatrix::accType,
+             inst_set_t::avx2>::getCacheBlockParams();
+         break;
++#if defined(__loongarch__)
++      case inst_set_t::lsx:
++      case inst_set_t::lasx:
++      case inst_set_t::anyarch:
++        std::tie(MCB, KCB, MR) = PackingTraits<
++            typename packingAMatrix::inpType,
++            typename packingAMatrix::accType,
++            inst_set_t::anyarch>::getCacheBlockParams();
++        break;
++#endif
+ 
+       default:
+         assert(0 && "unknown architecure");
+@@ -203,6 +215,11 @@ void fbgemmPacked(
+ 
+ template <int SPATIAL_DIM>
+ bool fbgemmOptimizedGConv(const conv_param_t<SPATIAL_DIM>& conv_p) {
++#if defined(__loongarch__)
++  // The x86 JIT-specific weight layout is not used by the portable GEMM.
++  (void)conv_p;
++  return false;
++#endif
+   if constexpr (SPATIAL_DIM == 1)
+     return false;
+ 
+diff --git a/src/FbgemmBfloat16Convert.cc b/src/FbgemmBfloat16Convert.cc
+index 4c7a358d..dc47bb59 100644
+--- a/src/FbgemmBfloat16Convert.cc
++++ b/src/FbgemmBfloat16Convert.cc
+@@ -29,7 +29,7 @@ namespace fbgemm {
+ void FloatToBfloat16_simd(const float* src, bfloat16* dst, size_t size) {
+   // Run time CPU detection
+   if (cpuinfo_initialize()) {
+-#if !defined(__aarch64__)
++#if !defined(__aarch64__) && !defined(__loongarch__)
+     if (fbgemmHasAvx512Support()) {
+       FloatToBfloat16_avx512(src, dst, size);
+     } else if (fbgemmHasAvx2Support()) {
+@@ -48,7 +48,7 @@ void FloatToBfloat16_simd(const float* src, bfloat16* dst, size_t size) {
+ void Bfloat16ToFloat_simd(const bfloat16* src, float* dst, size_t size) {
+   // Run time CPU detection
+   if (cpuinfo_initialize()) {
+-#if !defined(__aarch64__)
++#if !defined(__aarch64__) && !defined(__loongarch__)
+     if (fbgemmHasAvx512Support()) {
+       Bfloat16ToFloat_avx512(src, dst, size);
+     } else if (fbgemmHasAvx2Support()) {
+diff --git a/src/FbgemmConv.cc b/src/FbgemmConv.cc
+index e90c7ff0..3ed9703a 100644
+--- a/src/FbgemmConv.cc
++++ b/src/FbgemmConv.cc
+@@ -98,6 +98,12 @@ static bool takeDirectConvPath(const conv_param_t<SPATIAL_DIM>& conv_p) {
+ 
+ template <int SPATIAL_DIM, typename ACC_T>
+ optimized_conv_t ConvFastPath(const conv_param_t<SPATIAL_DIM>& conv_p) {
++#if defined(__loongarch__)
++  // The portable packed GEMM covers regular, grouped, and depthwise
++  // convolution while architecture-specific direct/JIT kernels are absent.
++  return takePointWiseFastPath<SPATIAL_DIM>(conv_p)
++      ? optimized_conv_t::pointwise : optimized_conv_t::im2col;
++#else
+   if (takeDepthWiseFastPath<SPATIAL_DIM, ACC_T>(conv_p)) {
+     return optimized_conv_t::depthwise;
+   } else if (fbgemmOptimizedGConv<SPATIAL_DIM>(conv_p)) {
+@@ -111,6 +117,7 @@ optimized_conv_t ConvFastPath(const conv_param_t<SPATIAL_DIM>& conv_p) {
+   } else {
+     return optimized_conv_t::im2col;
+   }
++#endif
+ }
+ 
+ template <typename processOutputType, int SPATIAL_DIM, typename ACC_T>
+@@ -137,9 +144,9 @@ int fbgemmConv(
+ 
+   switch (ConvFastPath<SPATIAL_DIM, ACC_T>(conv_p)) {
+     case optimized_conv_t::depthwise: {
+-#if defined(__aarch64__)
++#if defined(__aarch64__) || defined(__loongarch__)
+       throw std::runtime_error(
+-          "fbgemmConv<processOutputType, SPATIAL_DIM, ACC_T>(): No fallback available for aarch64");
++          "fbgemmConv<processOutputType, SPATIAL_DIM, ACC_T>(): Architecture-specific fast path is unavailable");
+ #else
+       // 2D and 3D depthwise fast path
+       // std::cout << "Depthwise fast path" << std::endl;
+@@ -276,9 +283,9 @@ int fbgemmConv(
+       // specialized direct convolution path
+       // std::cout << "Directconv fast path" << std::endl;
+       if constexpr (SPATIAL_DIM == 2) {
+-#if defined(__aarch64__)
++#if defined(__aarch64__) || defined(__loongarch__)
+         throw std::runtime_error(
+-            "fbgemmConv<processOutputType, SPATIAL_DIM, ACC_T>(): No fallback available for aarch64");
++            "fbgemmConv<processOutputType, SPATIAL_DIM, ACC_T>(): Architecture-specific fast path is unavailable");
+ #else
+         fbgemmDirectConv<SPATIAL_DIM, processOutputType::QGRANType>(
+             conv_p,
+diff --git a/src/FbgemmFP16.cc b/src/FbgemmFP16.cc
+index d746b3e6..c9e44069 100644
+--- a/src/FbgemmFP16.cc
++++ b/src/FbgemmFP16.cc
+@@ -26,8 +26,13 @@
+ #include "fbgemm/FloatConversion.h"
+ #endif
+ 
++#if defined(__loongarch__)
++#include "./LoongArchFPKernels.h"
++#endif
++
+ namespace fbgemm {
+ 
++#if !defined(__loongarch__)
+ namespace {
+ // optimized kernels to cover all cases
+ // 2 in ?x2 should be the same as kernel_ncol_blocks.
+@@ -119,8 +124,13 @@ constexpr kernel_array_t<float16> kernel_fp16_avx512 = {
+ 
+ } // namespace
+ 
++#endif // !defined(__loongarch__)
++
+ template <>
+ const isa_descriptor<float16>& getIsaHandlers(inst_set_t isa) {
++#if defined(__loongarch__)
++  return getLoongArchIsaHandlers<float16>(isa);
++#else
+   static isa_descriptor<float16> avx2_descriptor{
+       kernel_fp16_avx2, partition_avx2};
+   static isa_descriptor<float16> avx512_descriptor{
+@@ -139,6 +149,9 @@ const isa_descriptor<float16>& getIsaHandlers(inst_set_t isa) {
+ #endif
+ 
+   switch (isa) {
++    case inst_set_t::lsx:
++    case inst_set_t::lasx:
++      throw std::runtime_error("LoongArch ISA is not supported by this build");
+     case inst_set_t::sve:
+ #ifdef __aarch64__
+ #ifdef FBGEMM_ENABLE_FP16_SVE128
+@@ -166,6 +179,7 @@ const isa_descriptor<float16>& getIsaHandlers(inst_set_t isa) {
+   }
+ 
+   throw std::runtime_error("Unsupported uArch");
++#endif
+ }
+ 
+ #ifdef FBGEMM_FP16_FALLBACK_TO_REF_KERNEL
+diff --git a/src/FbgemmFloat16Convert.cc b/src/FbgemmFloat16Convert.cc
+index 1f76baea..595586c2 100644
+--- a/src/FbgemmFloat16Convert.cc
++++ b/src/FbgemmFloat16Convert.cc
+@@ -23,7 +23,7 @@ void FloatToFloat16_simd(
+     bool do_clip) {
+   // Run time CPU detection
+   if (cpuinfo_initialize()) {
+-#if !defined(__aarch64__)
++#if !defined(__aarch64__) && !defined(__loongarch__)
+     if (fbgemmHasAvx512Support()) {
+       FloatToFloat16_avx512(src, dst, size, do_clip);
+     } else if (fbgemmHasAvx2Support()) {
+@@ -42,7 +42,7 @@ void FloatToFloat16_simd(
+ void Float16ToFloat_simd(const float16* src, float* dst, size_t size) {
+   // Run time CPU detection
+   if (cpuinfo_initialize()) {
+-#if !defined(__aarch64__)
++#if !defined(__aarch64__) && !defined(__loongarch__)
+     if (fbgemmHasAvx512Support()) {
+       Float16ToFloat_avx512(src, dst, size);
+     } else if (fbgemmHasAvx2Support()) {
+diff --git a/src/FbgemmI8Spmdm.cc b/src/FbgemmI8Spmdm.cc
+index e2ef2d55..8aa397f0 100644
+--- a/src/FbgemmI8Spmdm.cc
++++ b/src/FbgemmI8Spmdm.cc
+@@ -73,7 +73,11 @@ void CompressedSparseColumn::SpMDM(
+   // This results in strided access, which we want to avoid.
+   // Instead, we pre-transpose A and C, and compute C = (C^T + B^T * A^T)^T
+ 
++#if defined(__loongarch__)
++  {
++#else
+   if (IsHyperSparse()) {
++#endif
+     // The cost of transpose is O(K*N) and we do O(NNZ*N) multiplications.
+     // If NNZ/K is small, it's not worth doing transpose so we just use this
+     // scalar loop.
+@@ -144,7 +148,7 @@ void CompressedSparseColumn::SpMDM(
+     return;
+   }
+ 
+-#ifdef __aarch64__
++#if defined(__aarch64__) || defined(__loongarch__)
+   throw std::runtime_error(
+       "No fallback for fbgemm::SpMDM when AVX2 is not available");
+ #else
+diff --git a/src/FbgemmSparseDense.cc b/src/FbgemmSparseDense.cc
+index 16980dc0..93d0821a 100644
+--- a/src/FbgemmSparseDense.cc
++++ b/src/FbgemmSparseDense.cc
+@@ -195,7 +195,7 @@ void SparseDenseMM(
+     float* C,
+     int ldc,
+     bool accum) {
+-#if !defined(__aarch64__)
++#if !defined(__aarch64__) && !defined(__loongarch__)
+   // Run time CPU detection
+   static const auto iset = fbgemmInstructionSet();
+ 
+@@ -231,7 +231,7 @@ FBGEMM_API void fbgemmSparseDenseInt8MM(
+     return;
+   }
+ 
+-#if !defined(__aarch64__)
++#if !defined(__aarch64__) && !defined(__loongarch__)
+   // Run time CPU detection
+   static const auto iset = fbgemmInstructionSet();
+ 
+diff --git a/src/GroupwiseConv.cc b/src/GroupwiseConv.cc
+index 0ca66672..f939e29c 100644
+--- a/src/GroupwiseConv.cc
++++ b/src/GroupwiseConv.cc
+@@ -11,6 +11,7 @@
+ #include <cpuinfo.h>
+ #include <array>
+ #include <iostream>
++#include <numeric>
+ #include <stdexcept>
+ #include <tuple>
+ #include <type_traits>
+@@ -121,7 +122,7 @@ static jit_conv_kernel_fp getOrCreateConvKernel(
+       accum);
+ 
+   if (cpuinfo_initialize()) {
+-#if !defined(__aarch64__)
++#if !defined(__aarch64__) && !defined(__loongarch__)
+     if (fbgemmHasAvx512VnniSupport()) {
+       return GenConvKernel<SPATIAL_DIM, inst_set_t::avx512_vnni>::codeCache_
+           .getOrCreate(kernelSig, [&]() {
+@@ -954,7 +955,7 @@ static void dispatchOutputProcessing(
+   }
+ 
+   if (cpuinfo_initialize()) {
+-#if !defined(__aarch64__)
++#if !defined(__aarch64__) && !defined(__loongarch__)
+     if (fbgemmHasAvx512Support() || fbgemmHasAvx512VnniSupport()) {
+       REQUANTIZE_C_PER_G(Avx512);
+     } else if (fbgemmHasAvx2Support() || fbgemmHasArmNeonSupport()) {
+@@ -993,6 +994,26 @@ void fbgemmGroupwiseConv(
+     const ReQuantizeOutput<FUSE_RELU, Q_GRAN, BIAS_TYPE>& outProcess,
+     int thread_id,
+     int num_threads) {
++#if defined(__loongarch__)
++  // PackWeightMatrixForGConv stores G x K x N on the non-JIT path.
++  // Use the regular im2col/packed GEMM backend, including its threading
++  // and per-group quantization, rather than the x86-only JIT layout.
++  const int kernel_size = std::accumulate(
++      conv_param.K.begin(), conv_param.K.end(), 1, std::multiplies<int>());
++  const int columns = conv_param.OC / conv_param.G;
++  PackBMatrix<int8_t, int32_t> packB(
++      matrix_op_t::NoTranspose, kernel_size * conv_param.IC, columns,
++      packed_weights.getBuf(), columns, nullptr, conv_param.G);
++  PackAWithIm2Col<uint8_t, int32_t, SPATIAL_DIM> packA(
++      conv_param, activations, nullptr, a_zero_point, rowOffsetBuf,
++      rowOffsetBuf == nullptr);
++  auto generic = outProcess;
++  generic.setRowOffsets(
++      rowOffsetBuf == nullptr ? nullptr : packA.getRowOffsetBuffer());
++  fbgemmPacked(
++      packA, packB, out, outBuffer, conv_param.OC, generic,
++      thread_id, num_threads);
++#else
+   using processOutputType = ReQuantizeOutput<FUSE_RELU, Q_GRAN, BIAS_TYPE>;
+ 
+   if (!cpuinfo_initialize()) {
+@@ -1315,6 +1336,7 @@ void fbgemmGroupwiseConv(
+       } // for each g
+     } // for each i
+   } // SPATIAL_DIM == 3
++#endif
+ }
+ 
+ template <int SPATIAL_DIM>
+@@ -1325,6 +1347,11 @@ int rowOffsetBufferSizeGConv(const conv_param_t<SPATIAL_DIM>& conv_param) {
+     int OT = SPATIAL_DIM <= 2 ? 1 : conv_param.OUT_DIM[SPATIAL_DIM - 3];
+     int OH = SPATIAL_DIM == 1 ? 1 : conv_param.OUT_DIM[SPATIAL_DIM - 2];
+     int bufferSize = OT * OH * conv_param.OUT_DIM[SPATIAL_DIM - 1];
++#if defined(__loongarch__)
++    return std::max(
++        conv_param.MB * bufferSize * conv_param.G,
++        PackAWithIm2Col<uint8_t, int32_t, SPATIAL_DIM>::rowOffsetBufferSize());
++#endif
+     if (fbgemmHasAvx512Support() || fbgemmHasAvx2Support() ||
+         fbgemmHasArmNeonSupport()) {
+       return conv_param.MB * bufferSize * conv_param.G;
+diff --git a/src/LoongArchFPKernels.h b/src/LoongArchFPKernels.h
+new file mode 100644
+index 00000000..3846e951
+--- /dev/null
++++ b/src/LoongArchFPKernels.h
+@@ -0,0 +1,76 @@
++/*
++ * LoongArch FP GEMM kernel descriptors use the same GemmParams and
++ * row-partition contract as the existing architecture microkernels.
++ */
++#pragma once
++#include "fbgemm/FbgemmFPCommon.h"
++#include "fbgemm/FloatConversion.h"
++#include <cmath>
++
++namespace fbgemm {
++inline constexpr partition_array_t loongarch_partition = [] {
++  partition_array_t p{};
++  for (int m = 1; m < PARTITION_SIZE; ++m) {
++    p[m][0] = {6, m / 6};
++    p[m][1] = {m % 6, m % 6 ? 1 : 0};
++  }
++  return p;
++}();
++
++template <typename T, int Rows>
++inline void loongarchFpReference(GemmParams<T>* gp) {
++  const int nc = gp->b_block_size / (gp->k * sizeof(T));
++  const int ldc = gp->ldc / sizeof(float);
++  for (int jb = 0; jb < gp->b_block_cols; ++jb) {
++    for (int i = 0; i < Rows; ++i) {
++      for (int j = 0; j < nc; ++j) {
++        float* c = gp->C + i * ldc + jb * nc + j;
++        float sum = gp->beta == 0.0f ? 0.0f : gp->beta * *c;
++        for (int k = 0; k < gp->k; ++k) {
++          const T w = gp->B[(jb * gp->k + k) * nc + j];
++          const float b = [&] {
++            if constexpr (std::is_same_v<T, float16>) return cpu_half2float(w);
++            else return w;
++          }();
++          const float a = gp->A[i + k * Rows];
++          sum = (k == 0 && gp->beta == 0.0f) ? a * b : std::fma(a, b, sum);
++        }
++        *c = sum;
++      }
++    }
++  }
++}
++
++template <typename T>
++inline constexpr kernel_array_t<T> loongarchReferenceKernels = {
++    nullptr, loongarchFpReference<T, 1>, loongarchFpReference<T, 2>,
++    loongarchFpReference<T, 3>, loongarchFpReference<T, 4>,
++    loongarchFpReference<T, 5>, loongarchFpReference<T, 6>};
++
++const kernel_array_t<float>& loongarchFp32LsxKernels();
++const kernel_array_t<float16>& loongarchFp16LsxKernels();
++const kernel_array_t<float>& loongarchFp32LasxKernels();
++const kernel_array_t<float16>& loongarchFp16LasxKernels();
++
++template <typename T>
++inline const isa_descriptor<T>& getLoongArchIsaHandlers(inst_set_t isa) {
++  static const isa_descriptor<T> generic{loongarchReferenceKernels<T>, loongarch_partition};
++#ifdef FBGEMM_LOONGARCH_LSX
++  static const isa_descriptor<T> lsx{
++      [] {
++        if constexpr (std::is_same_v<T, float16>) return loongarchFp16LsxKernels();
++        else return loongarchFp32LsxKernels();
++      }(), loongarch_partition};
++  if (isa == inst_set_t::lsx) return lsx;
++#endif
++#ifdef FBGEMM_LOONGARCH_LASX
++  static const isa_descriptor<T> lasx{
++      [] {
++        if constexpr (std::is_same_v<T, float16>) return loongarchFp16LasxKernels();
++        else return loongarchFp32LasxKernels();
++      }(), loongarch_partition};
++  if (isa == inst_set_t::lasx) return lasx;
++#endif
++  return generic;
++}
++} // namespace fbgemm
+diff --git a/src/LoongArchPackedGemm.h b/src/LoongArchPackedGemm.h
+new file mode 100644
+index 00000000..542f6c92
+--- /dev/null
++++ b/src/LoongArchPackedGemm.h
+@@ -0,0 +1,19 @@
++/*
++ * Portable packed INT8 GEMM entry points for LoongArch vector kernels.
++ * These kernels consume the anyarch row-major B panel (ROW_INTERLEAVE=1).
++ */
++#pragma once
++
++#include <cstdint>
++
++namespace fbgemm {
++using LoongArchPackedGemmFn = void (*)(
++    const uint8_t*, const int8_t*, int32_t*,
++    int, int, int, int, int, int, bool);
++void loongarchPackedGemmLsx(
++    const uint8_t* a, const int8_t* b, int32_t* c,
++    int m, int n, int k, int lda, int ldb, int ldc, bool accumulate);
++void loongarchPackedGemmLasx(
++    const uint8_t* a, const int8_t* b, int32_t* c,
++    int m, int n, int k, int lda, int ldb, int ldc, bool accumulate);
++} // namespace fbgemm
+diff --git a/src/LoongArchPackedGemmLASX.cc b/src/LoongArchPackedGemmLASX.cc
+new file mode 100644
+index 00000000..de30bf07
+--- /dev/null
++++ b/src/LoongArchPackedGemmLASX.cc
+@@ -0,0 +1,94 @@
++#include "./LoongArchPackedGemm.h"
++#include "./LoongArchFPKernels.h"
++#include <lasxintrin.h>
++#include <bit>
++#include <cstring>
++
++namespace fbgemm {
++
++void loongarchPackedGemmLasx(
++    const uint8_t* a, const int8_t* b, int32_t* c,
++    int m, int n, int k, int lda, int ldb, int ldc, bool accumulate) {
++  for (int i = 0; i < m; ++i) {
++    int j = 0;
++    for (; j + 8 <= n; j += 8) {
++      __m256i sum = accumulate
++          ? __lasx_xvld(c + i * ldc + j, 0)
++          : __lasx_xvreplgr2vr_w(0);
++      for (int p = 0; p < k; ++p) {
++        int32_t packed0, packed1;
++        std::memcpy(&packed0, b + p * ldb + j, sizeof(packed0));
++        std::memcpy(&packed1, b + p * ldb + j + 4, sizeof(packed1));
++        // Widen the low four bytes of each 128-bit half to four signed words.
++        __m256i packed = __lasx_xvreplgr2vr_w(packed0);
++        packed = __lasx_xvinsgr2vr_w(packed, packed1, 4);
++        const __m256i w = __lasx_xvsllwil_w_h(
++            __lasx_xvsllwil_h_b(packed, 0), 0);
++        sum = __lasx_xvmadd_w(sum, w, __lasx_xvreplgr2vr_w(a[i * lda + p]));
++      }
++      __lasx_xvst(sum, c + i * ldc + j, 0);
++    }
++    for (; j < n; ++j) {
++      uint32_t sum = accumulate ? std::bit_cast<uint32_t>(c[i * ldc + j]) : 0;
++      for (int p = 0; p < k; ++p)
++        sum += static_cast<uint32_t>(
++            static_cast<int32_t>(a[i * lda + p]) * b[p * ldb + j]);
++      c[i * ldc + j] = std::bit_cast<int32_t>(sum);
++    }
++  }
++}
++
++namespace {
++inline __m256 broadcast_f32(float x) {
++  return (__m256) __lasx_xvreplgr2vr_w(std::bit_cast<int32_t>(x));
++}
++template <typename T>
++inline __m256 load_weights(const T* b) {
++  if constexpr (std::is_same_v<T, float16>) {
++    int64_t packed0, packed1;
++    std::memcpy(&packed0, b, sizeof(packed0));
++    std::memcpy(&packed1, b + 4, sizeof(packed1));
++    __m256i packed = __lasx_xvreplgr2vr_d(packed0);
++    packed = __lasx_xvinsgr2vr_d(packed, packed1, 2);
++    return __lasx_xvfcvtl_s_h(packed);
++  } else {
++    return (__m256) __lasx_xvld(b, 0);
++  }
++}
++template <typename T, int Rows>
++void loongarch_fp_kernel(GemmParams<T>* gp) {
++  const int nc = gp->b_block_size / (gp->k * sizeof(T));
++  const int ldc = gp->ldc / sizeof(float);
++  // PackedB always has an integral number of native vectors in each panel.
++  for (int jb = 0; jb < gp->b_block_cols; ++jb) {
++    for (int i = 0; i < Rows; ++i) {
++      for (int j = 0; j < nc; j += 8) {
++        float* c = gp->C + i * ldc + jb * nc + j;
++        __m256 sum = gp->beta == 0.0f ? broadcast_f32(0.0f)
++            : __lasx_xvfmul_s(broadcast_f32(gp->beta), (__m256) __lasx_xvld(c, 0));
++        for (int k = 0; k < gp->k; ++k) {
++          __m256 bv = load_weights(gp->B + (jb * gp->k + k) * nc + j);
++          __m256 av = broadcast_f32(gp->A[i + k * Rows]);
++          sum = (k == 0 && gp->beta == 0.0f)
++              ? __lasx_xvfmul_s(av, bv) : __lasx_xvfmadd_s(av, bv, sum);
++        }
++        __lasx_xvst((__m256i) sum, c, 0);
++      }
++    }
++  }
++}
++template <typename T>
++const kernel_array_t<T> fp_kernels = {
++  nullptr, loongarch_fp_kernel<T, 1>, loongarch_fp_kernel<T, 2>,
++  loongarch_fp_kernel<T, 3>, loongarch_fp_kernel<T, 4>,
++  loongarch_fp_kernel<T, 5>, loongarch_fp_kernel<T, 6>
++};
++} // namespace
++
++const kernel_array_t<float>& loongarchFp32LasxKernels() {
++  return fp_kernels<float>;
++}
++const kernel_array_t<float16>& loongarchFp16LasxKernels() {
++  return fp_kernels<float16>;
++}
++} // namespace fbgemm
+diff --git a/src/LoongArchPackedGemmLSX.cc b/src/LoongArchPackedGemmLSX.cc
+new file mode 100644
+index 00000000..09f38f77
+--- /dev/null
++++ b/src/LoongArchPackedGemmLSX.cc
+@@ -0,0 +1,87 @@
++#include "./LoongArchPackedGemm.h"
++#include "./LoongArchFPKernels.h"
++#include <lsxintrin.h>
++#include <bit>
++#include <cstring>
++
++namespace fbgemm {
++
++void loongarchPackedGemmLsx(
++    const uint8_t* a, const int8_t* b, int32_t* c,
++    int m, int n, int k, int lda, int ldb, int ldc, bool accumulate) {
++  for (int i = 0; i < m; ++i) {
++    int j = 0;
++    for (; j + 4 <= n; j += 4) {
++      __m128i sum = accumulate
++          ? __lsx_vld(c + i * ldc + j, 0)
++          : __lsx_vreplgr2vr_w(0);
++      for (int p = 0; p < k; ++p) {
++        int32_t packed;
++        std::memcpy(&packed, b + p * ldb + j, sizeof(packed));
++        const __m128i w = __lsx_vsllwil_w_h(
++            __lsx_vsllwil_h_b(__lsx_vreplgr2vr_w(packed), 0), 0);
++        sum = __lsx_vmadd_w(sum, w, __lsx_vreplgr2vr_w(a[i * lda + p]));
++      }
++      __lsx_vst(sum, c + i * ldc + j, 0);
++    }
++    for (; j < n; ++j) {
++      uint32_t sum = accumulate ? std::bit_cast<uint32_t>(c[i * ldc + j]) : 0;
++      for (int p = 0; p < k; ++p)
++        sum += static_cast<uint32_t>(
++            static_cast<int32_t>(a[i * lda + p]) * b[p * ldb + j]);
++      c[i * ldc + j] = std::bit_cast<int32_t>(sum);
++    }
++  }
++}
++
++namespace {
++inline __m128 broadcast_f32(float x) {
++  return (__m128) __lsx_vreplgr2vr_w(std::bit_cast<int32_t>(x));
++}
++template <typename T>
++inline __m128 load_weights(const T* b) {
++  if constexpr (std::is_same_v<T, float16>) {
++    int64_t packed;
++    std::memcpy(&packed, b, sizeof(packed));
++    return __lsx_vfcvtl_s_h(__lsx_vreplgr2vr_d(packed));
++  } else {
++    return (__m128) __lsx_vld(b, 0);
++  }
++}
++template <typename T, int Rows>
++void loongarch_fp_kernel(GemmParams<T>* gp) {
++  const int nc = gp->b_block_size / (gp->k * sizeof(T));
++  const int ldc = gp->ldc / sizeof(float);
++  // PackedB always has an integral number of native vectors in each panel.
++  for (int jb = 0; jb < gp->b_block_cols; ++jb) {
++    for (int i = 0; i < Rows; ++i) {
++      for (int j = 0; j < nc; j += 4) {
++        float* c = gp->C + i * ldc + jb * nc + j;
++        __m128 sum = gp->beta == 0.0f ? broadcast_f32(0.0f)
++            : __lsx_vfmul_s(broadcast_f32(gp->beta), (__m128) __lsx_vld(c, 0));
++        for (int k = 0; k < gp->k; ++k) {
++          __m128 bv = load_weights(gp->B + (jb * gp->k + k) * nc + j);
++          __m128 av = broadcast_f32(gp->A[i + k * Rows]);
++          sum = (k == 0 && gp->beta == 0.0f)
++              ? __lsx_vfmul_s(av, bv) : __lsx_vfmadd_s(av, bv, sum);
++        }
++        __lsx_vst((__m128i) sum, c, 0);
++      }
++    }
++  }
++}
++template <typename T>
++const kernel_array_t<T> fp_kernels = {
++  nullptr, loongarch_fp_kernel<T, 1>, loongarch_fp_kernel<T, 2>,
++  loongarch_fp_kernel<T, 3>, loongarch_fp_kernel<T, 4>,
++  loongarch_fp_kernel<T, 5>, loongarch_fp_kernel<T, 6>
++};
++} // namespace
++
++const kernel_array_t<float>& loongarchFp32LsxKernels() {
++  return fp_kernels<float>;
++}
++const kernel_array_t<float16>& loongarchFp16LsxKernels() {
++  return fp_kernels<float16>;
++}
++} // namespace fbgemm
+diff --git a/src/LoongArchReduceLASX.cc b/src/LoongArchReduceLASX.cc
+new file mode 100644
+index 00000000..18df2b94
+--- /dev/null
++++ b/src/LoongArchReduceLASX.cc
+@@ -0,0 +1,32 @@
++/*
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ * All rights reserved.
++ *
++ * This source code is licensed under the BSD-style license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++#define FBGEMM_EXPORTS
++
++#include <lasxintrin.h>
++#include <bit>
++#include <cstdint>
++
++namespace fbgemm {
++int32_t reduceLASX(const uint8_t* input, int length) {
++  uint32_t result = 0;
++  __m256i sum = __lasx_xvreplgr2vr_w(0);
++  while (length >= 32) {
++    const __m256i bytes = __lasx_xvld(input, 0);
++    const __m256i pairs = __lasx_xvhaddw_hu_bu(bytes, bytes);
++    sum = __lasx_xvadd_w(sum, __lasx_xvhaddw_wu_hu(pairs, pairs));
++    input += 32;
++    length -= 32;
++  }
++  uint32_t lanes[8];
++  __lasx_xvst(sum, lanes, 0);
++  for (uint32_t lane : lanes) result += lane;
++  while (length-- > 0) result += *input++;
++  return std::bit_cast<int32_t>(result);
++}
++} // namespace fbgemm
+diff --git a/src/LoongArchReduceLSX.cc b/src/LoongArchReduceLSX.cc
+new file mode 100644
+index 00000000..ca53885b
+--- /dev/null
++++ b/src/LoongArchReduceLSX.cc
+@@ -0,0 +1,32 @@
++/*
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ * All rights reserved.
++ *
++ * This source code is licensed under the BSD-style license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++#define FBGEMM_EXPORTS
++
++#include <lsxintrin.h>
++#include <bit>
++#include <cstdint>
++
++namespace fbgemm {
++int32_t reduceLSX(const uint8_t* input, int length) {
++  uint32_t result = 0;
++  __m128i sum = __lsx_vreplgr2vr_w(0);
++  while (length >= 16) {
++    const __m128i bytes = __lsx_vld(input, 0);
++    const __m128i pairs = __lsx_vhaddw_hu_bu(bytes, bytes);
++    sum = __lsx_vadd_w(sum, __lsx_vhaddw_wu_hu(pairs, pairs));
++    input += 16;
++    length -= 16;
++  }
++  uint32_t lanes[4];
++  __lsx_vst(sum, lanes, 0);
++  for (uint32_t lane : lanes) result += lane;
++  while (length-- > 0) result += *input++;
++  return std::bit_cast<int32_t>(result);
++}
++} // namespace fbgemm
+diff --git a/src/PackAMatrix.cc b/src/PackAMatrix.cc
+index dfc3e588..c802eb93 100644
+--- a/src/PackAMatrix.cc
++++ b/src/PackAMatrix.cc
+@@ -38,10 +38,12 @@ PackAMatrix<T, accT>::PackAMatrix(
+   if (!cpuinfo_initialize()) {
+     throw std::runtime_error("Failed to initialize cpuinfo!");
+   }
++#if !defined(__loongarch__)
+   if ((!fbgemmHasAvx512VnniSupport() && !fbgemmHasAvx512Support() &&
+        !fbgemmHasAvx2Support())) {
+     assert(0 && "unknown architecure");
+   }
++#endif
+ 
+   if (params) {
+     BaseType::brow_ = params->MCB;
+@@ -77,6 +79,14 @@ PackAMatrix<T, accT>::PackAMatrix(
+         std::tie(BaseType::brow_, BaseType::bcol_, row_interleave_B_) =
+             PackingTraits<T, accT, inst_set_t::avx2>::getMatrixPackAParams();
+         break;
++#if defined(__loongarch__)
++      case inst_set_t::lsx:
++      case inst_set_t::lasx:
++      case inst_set_t::anyarch:
++        std::tie(BaseType::brow_, BaseType::bcol_, row_interleave_B_) =
++            PackingTraits<T, accT, inst_set_t::anyarch>::getMatrixPackAParams();
++        break;
++#endif
+ 
+       default:
+         assert(0 && "unknown architecure");
+diff --git a/src/PackAWithIm2Col.cc b/src/PackAWithIm2Col.cc
+index 7d9d2a19..f24ee4ba 100644
+--- a/src/PackAWithIm2Col.cc
++++ b/src/PackAWithIm2Col.cc
+@@ -15,7 +15,7 @@
+ #include <iostream>
+ #include <numeric>
+ 
+-#include "./OptimizedKernelsAvx2.h" // @manual
++#include "./Reduce.h" // @manual
+ #include "fbgemm/Fbgemm.h"
+ 
+ namespace fbgemm {
+@@ -51,10 +51,12 @@ PackAWithIm2Col<T, accT, SPATIAL_DIM>::PackAWithIm2Col(
+   if (!cpuinfo_initialize()) {
+     throw std::runtime_error("Failed to initialize cpuinfo!");
+   }
++#if !defined(__loongarch__)
+   if ((!fbgemmHasAvx512VnniSupport() && !fbgemmHasAvx512Support() &&
+        !fbgemmHasAvx2Support())) {
+     assert(0 && "unknown architecure");
+   }
++#endif
+ 
+   if (params) {
+     BaseType::brow_ = params->MCB;
+@@ -90,6 +92,14 @@ PackAWithIm2Col<T, accT, SPATIAL_DIM>::PackAWithIm2Col(
+         std::tie(BaseType::brow_, BaseType::bcol_, row_interleave_B_) =
+             PackingTraits<T, accT, inst_set_t::avx2>::getMatrixPackAParams();
+         break;
++#if defined(__loongarch__)
++      case inst_set_t::lsx:
++      case inst_set_t::lasx:
++      case inst_set_t::anyarch:
++        std::tie(BaseType::brow_, BaseType::bcol_, row_interleave_B_) =
++            PackingTraits<T, accT, inst_set_t::anyarch>::getMatrixPackAParams();
++        break;
++#endif
+ 
+       default:
+         assert(0 && "unknown architecure");
+@@ -213,7 +223,7 @@ static void pack_a_with_im2col_opt(
+     if (row_offset_buf) {
+       int32_t row_sum =
+           row_offset_acc ? row_offset_buf[i - block.row_start] : 0;
+-      row_sum += reduceAvx2(out + (i - block.row_start) * BCOL, COL_SIZE);
++      row_sum += reduceU8(out + (i - block.row_start) * BCOL, COL_SIZE);
+       row_offset_buf[i - block.row_start] = row_sum;
+     }
+   }
+@@ -249,7 +259,7 @@ void PackAWithIm2Col<T, accT, SPATIAL_DIM>::pack(const block_type_t& block) {
+     }
+   }
+ 
+-  // reduceAvx2 only written for T == uint8_t
++  // reduceU8 only written for T == uint8_t
+   static_assert(
+       std::is_same_v<T, uint8_t>,
+       "PackAWithIm2Col<T, accT>::pack only works for T == uint8_t");
+@@ -269,7 +279,7 @@ void PackAWithIm2Col<T, accT, SPATIAL_DIM>::pack(const block_type_t& block) {
+         int32_t row_sum =
+             row_offset_acc ? row_offset_buf[i - block.row_start] : 0;
+         row_sum +=
+-            reduceAvx2(sdata_ + i * ld + block.col_start, block.col_size);
++            reduceU8(sdata_ + i * ld + block.col_start, block.col_size);
+         row_offset_buf[i - block.row_start] = row_sum;
+       }
+     } else {
+@@ -496,7 +506,7 @@ void PackAWithIm2Col<T, accT, SPATIAL_DIM>::pack(const block_type_t& block) {
+       if (row_offset_buf) {
+         int32_t row_sum =
+             row_offset_acc ? row_offset_buf[i - block.row_start] : 0;
+-        row_sum += reduceAvx2(
++        row_sum += reduceU8(
+             out + (i - block.row_start) * this->blockColSize(), block.col_size);
+         row_offset_buf[i - block.row_start] = row_sum;
+       }
+@@ -693,7 +703,7 @@ void PackAWithIm2Col<T, accT, SPATIAL_DIM>::pack(const block_type_t& block) {
+       if (row_offset_buf) {
+         int32_t row_sum =
+             row_offset_acc ? row_offset_buf[i - block.row_start] : 0;
+-        row_sum += reduceAvx2(
++        row_sum += reduceU8(
+             out + (i - block.row_start) * this->blockColSize(), block.col_size);
+         row_offset_buf[i - block.row_start] = row_sum;
+       }
+@@ -736,10 +746,15 @@ int PackAWithIm2Col<T, accT, SPATIAL_DIM>::rowOffsetBufferSize(
+         return PackingTraits<T, accT, inst_set_t::avx512>::MCB;
+       } else if (fbgemmHasAvx2Support()) {
+         return PackingTraits<T, accT, inst_set_t::avx2>::MCB;
++#if defined(__loongarch__)
++      } else {
++        return PackingTraits<T, accT, inst_set_t::anyarch>::MCB;
++#else
+       } else {
+         // TODO: Have default slower path
+         assert(0 && "unsupported architecture");
+         return -1;
++#endif
+       }
+     }
+   } else {
+diff --git a/src/PackAWithQuantRowOffset.cc b/src/PackAWithQuantRowOffset.cc
+index 536ee311..9b8ae1a9 100644
+--- a/src/PackAWithQuantRowOffset.cc
++++ b/src/PackAWithQuantRowOffset.cc
+@@ -17,7 +17,7 @@
+ #if !defined(__aarch64__)
+ #include "fbgemm/QuantUtilsAvx2.h"
+ #endif // __aarch64__
+-#include "./OptimizedKernelsAvx2.h" // @manual
++#include "./Reduce.h" // @manual
+ #include "fbgemm/Fbgemm.h"
+ #include "fbgemm/QuantUtils.h"
+ #include "fbgemm/UtilsAvx2.h"
+@@ -58,10 +58,12 @@ PackAWithQuantRowOffset<T, accT>::PackAWithQuantRowOffset(
+   if (std::isinf(1.0f / scale_)) {
+     throw std::runtime_error("scale's reciprocal cannot be infinity");
+   }
++#if !defined(__loongarch__)
+   if ((!fbgemmHasAvx512VnniSupport() && !fbgemmHasAvx512Support() &&
+        !fbgemmHasAvx2Support())) {
+     assert(0 && "unknown architecure");
+   }
++#endif
+ 
+   if (params) {
+     BaseType::brow_ = params->MCB;
+@@ -97,6 +99,14 @@ PackAWithQuantRowOffset<T, accT>::PackAWithQuantRowOffset(
+         std::tie(BaseType::brow_, BaseType::bcol_, row_interleave_B_) =
+             PackingTraits<T, accT, inst_set_t::avx2>::getMatrixPackAParams();
+         break;
++#if defined(__loongarch__)
++      case inst_set_t::lsx:
++      case inst_set_t::lasx:
++      case inst_set_t::anyarch:
++        std::tie(BaseType::brow_, BaseType::bcol_, row_interleave_B_) =
++            PackingTraits<T, accT, inst_set_t::anyarch>::getMatrixPackAParams();
++        break;
++#endif
+ 
+       default:
+         assert(0 && "unknown architecure");
+@@ -174,6 +184,9 @@ void PackAWithQuantRowOffset<T, accT>::pack(
+   TensorQuantizationParams qparams;
+   qparams.scale = scale_;
+   qparams.zero_point = zero_pt_;
++#if defined(__loongarch__)
++  qparams.precision = 8;
++#endif
+ 
+   for (int i = 0; i < block.row_size; ++i) {
+ #if CPUINFO_ARCH_X86 || CPUINFO_ARCH_X86_64
+@@ -191,7 +204,7 @@ void PackAWithQuantRowOffset<T, accT>::pack(
+ #endif
+ 
+     int32_t row_sum = row_offset_acc ? row_offset_buf[i] : 0;
+-    row_sum += reduceAvx2(out + i * BaseType::blockColSize(), block.col_size);
++    row_sum += reduceU8(out + i * BaseType::blockColSize(), block.col_size);
+     row_offset_buf[i] = row_sum;
+ 
+     // zero fill
+@@ -256,9 +269,14 @@ int PackAWithQuantRowOffset<T, accT>::rowOffsetBufferSize(
+         return PackingTraits<T, accT, inst_set_t::avx512>::MCB;
+       } else if (fbgemmHasAvx2Support()) {
+         return PackingTraits<T, accT, inst_set_t::avx2>::MCB;
++#if defined(__loongarch__)
++      } else {
++        return PackingTraits<T, accT, inst_set_t::anyarch>::MCB;
++#else
+       } else {
+         assert(0 && "unsupported architecture");
+         return -1;
++#endif
+       }
+     }
+   } else {
+diff --git a/src/PackAWithRowOffset.cc b/src/PackAWithRowOffset.cc
+index 9a660b33..5062643a 100644
+--- a/src/PackAWithRowOffset.cc
++++ b/src/PackAWithRowOffset.cc
+@@ -14,7 +14,7 @@
+ #include <iostream>
+ #include <stdexcept>
+ 
+-#include "./OptimizedKernelsAvx2.h" // @manual
++#include "./Reduce.h" // @manual
+ #include "fbgemm/Fbgemm.h"
+ 
+ namespace fbgemm {
+@@ -43,10 +43,12 @@ PackAWithRowOffset<T, accT>::PackAWithRowOffset(
+   if (!cpuinfo_initialize()) {
+     throw std::runtime_error("Failed to initialize cpuinfo!");
+   }
++#if !defined(__loongarch__)
+   if ((!fbgemmHasAvx512VnniSupport() && !fbgemmHasAvx512Support() &&
+        !fbgemmHasAvx2Support())) {
+     assert(0 && "unknown architecure");
+   }
++#endif
+ 
+   if (params) {
+     BaseType::brow_ = params->MCB;
+@@ -82,6 +84,14 @@ PackAWithRowOffset<T, accT>::PackAWithRowOffset(
+         std::tie(BaseType::brow_, BaseType::bcol_, row_interleave_B_) =
+             PackingTraits<T, accT, inst_set_t::avx2>::getMatrixPackAParams();
+         break;
++#if defined(__loongarch__)
++      case inst_set_t::lsx:
++      case inst_set_t::lasx:
++      case inst_set_t::anyarch:
++        std::tie(BaseType::brow_, BaseType::bcol_, row_interleave_B_) =
++            PackingTraits<T, accT, inst_set_t::anyarch>::getMatrixPackAParams();
++        break;
++#endif
+ 
+       default:
+         assert(0 && "unknown architecure");
+@@ -148,7 +158,7 @@ void PackAWithRowOffset<T, accT>::pack(const block_type_t& block) {
+       }
+     }
+   } else {
+-    // reduceAvx2 only written for T == uint8_t
++    // reduceU8 only written for T == uint8_t
+     static_assert(
+         std::is_same_v<T, uint8_t>,
+         "PackAWithRowOffset<T, accT>::pack only works for T == uint8_t");
+@@ -164,7 +174,7 @@ void PackAWithRowOffset<T, accT>::pack(const block_type_t& block) {
+         out[buf_idx * BaseType::blockColSize() + j] = 0;
+       }
+       int32_t row_sum = row_offset_acc ? row_offset_buf[buf_idx] : 0;
+-      row_sum += reduceAvx2(smat_ + i * ld_ + block.col_start, block.col_size);
++      row_sum += reduceU8(smat_ + i * ld_ + block.col_start, block.col_size);
+       row_offset_buf[buf_idx] = row_sum;
+     }
+   }
+@@ -223,10 +233,15 @@ int PackAWithRowOffset<T, accT>::rowOffsetBufferSize(
+         return PackingTraits<T, accT, inst_set_t::avx512>::MCB;
+       } else if (fbgemmHasAvx2Support()) {
+         return PackingTraits<T, accT, inst_set_t::avx2>::MCB;
++#if defined(__loongarch__)
++      } else {
++        return PackingTraits<T, accT, inst_set_t::anyarch>::MCB;
++#else
+       } else {
+         // TODO: Have default slower path
+         assert(0 && "unsupported architecture");
+         return -1;
++#endif
+       }
+     }
+   } else {
+diff --git a/src/PackBMatrix.cc b/src/PackBMatrix.cc
+index c8b88394..37eab770 100644
+--- a/src/PackBMatrix.cc
++++ b/src/PackBMatrix.cc
+@@ -225,6 +225,14 @@ PackBMatrix<T, accT>::PackBMatrix(
+         std::tie(BaseType::brow_, BaseType::bcol_, row_interleave_) =
+             PackingTraits<T, accT, inst_set_t::avx2>::getMatrixPackBParams();
+         break;
++#if defined(__loongarch__)
++      case inst_set_t::lsx:
++      case inst_set_t::lasx:
++      case inst_set_t::anyarch:
++        std::tie(BaseType::brow_, BaseType::bcol_, row_interleave_) =
++            PackingTraits<T, accT, inst_set_t::anyarch>::getMatrixPackBParams();
++        break;
++#endif
+ 
+       default:
+         assert(0 && "unknown architecure");
+diff --git a/src/PackMatrix.cc b/src/PackMatrix.cc
+index def13092..5aa6b19b 100644
+--- a/src/PackMatrix.cc
++++ b/src/PackMatrix.cc
+@@ -37,10 +37,12 @@ int PackMatrix<PT, inpType, accType>::packedBufferSize(
+   if (!cpuinfo_initialize()) {
+     throw std::runtime_error("Failed to initialize cpuinfo!");
+   }
++#if !defined(__loongarch__)
+   if ((!fbgemmHasAvx512VnniSupport() && !fbgemmHasAvx512Support() &&
+        !fbgemmHasAvx2Support())) {
+     assert(0 && "unknown architecure");
+   }
++#endif
+ 
+   int MCB = 0, KCB = 0, NCB = 0;
+   if (params) {
+@@ -79,6 +81,15 @@ int PackMatrix<PT, inpType, accType>::packedBufferSize(
+         NCB = PackingTraits<inpType, accType, inst_set_t::avx2>::NCB;
+         KCB = PackingTraits<inpType, accType, inst_set_t::avx2>::KCB;
+         break;
++#if defined(__loongarch__)
++      case inst_set_t::lsx:
++      case inst_set_t::lasx:
++      case inst_set_t::anyarch:
++        MCB = PackingTraits<inpType, accType, inst_set_t::anyarch>::MCB;
++        NCB = PackingTraits<inpType, accType, inst_set_t::anyarch>::NCB;
++        KCB = PackingTraits<inpType, accType, inst_set_t::anyarch>::KCB;
++        break;
++#endif
+ 
+       default:
+         assert(0 && "unknown architecure");
+diff --git a/src/PackWeightMatrixForGConv.cc b/src/PackWeightMatrixForGConv.cc
+index 5f0aa093..17b0fdf9 100644
+--- a/src/PackWeightMatrixForGConv.cc
++++ b/src/PackWeightMatrixForGConv.cc
+@@ -52,6 +52,10 @@ PackWeightMatrixForGConv<T, accT, SPATIAL_DIM>::PackWeightMatrixForGConv(
+ template <typename T, typename accT, int SPATIAL_DIM>
+ int PackWeightMatrixForGConv<T, accT, SPATIAL_DIM>::numOfGroupsTogether(
+     const conv_param_t<SPATIAL_DIM>& conv_param) {
++#if defined(__loongarch__)
++  (void)conv_param;
++  return 1;
++#endif
+   int OC_per_G = conv_param.OC / conv_param.G;
+   int IC_per_G = conv_param.IC / conv_param.G;
+   if (fbgemmHasAvx512Support() || fbgemmHasAvx512VnniSupport()) {
+diff --git a/src/PackWeightsForConv.cc b/src/PackWeightsForConv.cc
+index 590812f0..93d0efad 100644
+--- a/src/PackWeightsForConv.cc
++++ b/src/PackWeightsForConv.cc
+@@ -25,9 +25,9 @@ PackWeightsForConv<SPATIAL_DIM, T, accT>::PackWeightsForConv(
+   // FbgemmConv.cc
+   switch (ConvFastPath<SPATIAL_DIM, accT>(conv_p)) {
+     case optimized_conv_t::depthwise: {
+-#if !defined(FBGEMM_FBCODE) && defined(__aarch64__)
++#if !defined(FBGEMM_FBCODE) && (defined(__aarch64__) || defined(__loongarch__))
+       throw std::runtime_error(
+-          "PackWeightsForConv<SPATIAL_DIM, T, accT>::PackWeightsForConv(): No fallback available for aarch64");
++          "PackWeightsForConv<SPATIAL_DIM, T, accT>::PackWeightsForConv(): Architecture-specific fast path is unavailable");
+ #else
+       const int kernel_d = SPATIAL_DIM <= 2 ? 1 : conv_p.K[0];
+       const int kernel_h = SPATIAL_DIM == 1 ? 1 : conv_p.K[SPATIAL_DIM - 2];
+@@ -61,9 +61,9 @@ PackWeightsForConv<SPATIAL_DIM, T, accT>::PackWeightsForConv(
+       break;
+     }
+     case optimized_conv_t::directconv: {
+-#if !defined(FBGEMM_FBCODE) && defined(__aarch64__)
++#if !defined(FBGEMM_FBCODE) && (defined(__aarch64__) || defined(__loongarch__))
+       throw std::runtime_error(
+-          "PackWeightsForConv<SPATIAL_DIM, T, accT>::PackWeightsForConv(): No fallback available for aarch64");
++          "PackWeightsForConv<SPATIAL_DIM, T, accT>::PackWeightsForConv(): Architecture-specific fast path is unavailable");
+ #else
+       const int kernel_h = SPATIAL_DIM == 1 ? 1 : conv_p.K[SPATIAL_DIM - 2];
+       const int kernel_w = conv_p.K[SPATIAL_DIM - 1];
+@@ -98,7 +98,7 @@ PackWeightsForConv<SPATIAL_DIM, T, accT>::PackWeightsForConv(
+ 
+ template <int SPATIAL_DIM, typename T, typename accT>
+ void PackWeightsForConv<SPATIAL_DIM, T, accT>::unpack(T* origin_buf) {
+-#if defined(FBGEMM_FBCODE) || !defined(__aarch64__)
++#if defined(FBGEMM_FBCODE) || (!defined(__aarch64__) && !defined(__loongarch__))
+   if (W_dw_packed_) {
+     W_dw_packed_->unpack(origin_buf);
+   } else
+diff --git a/src/PackWeightsForDirectConv.cc b/src/PackWeightsForDirectConv.cc
+index fcbcd8de..d05a3637 100644
+--- a/src/PackWeightsForDirectConv.cc
++++ b/src/PackWeightsForDirectConv.cc
+@@ -21,7 +21,7 @@
+ #include "fbgemm/FbgemmBuild.h"
+ #include "fbgemm/UtilsAvx2.h"
+ 
+-#include "./OptimizedKernelsAvx2.h" // @manual
++#include "./Reduce.h" // @manual
+ 
+ namespace fbgemm {
+ 
+@@ -176,7 +176,7 @@ static void directConvRowSum(
+ 
+   for (int ih = 0; ih < IN0; ++ih) {
+     for (int iw = 0; iw < IN1; ++iw) {
+-      inSum[ih * IN1 + iw] = reduceAvx2(A + ih * IN1 * IC + iw * IC, IC);
++      inSum[ih * IN1 + iw] = reduceU8(A + ih * IN1 * IC + iw * IC, IC);
+     }
+   }
+ 
+@@ -218,7 +218,7 @@ template void directConvRowSum<3>(
+     int32_t* inSum,
+     int32_t* rowSum);
+ 
+-#ifndef __aarch64__
++#if !defined(__aarch64__) && !defined(__loongarch__)
+ 
+ template <
+     int SPATIAL_DIM,
+diff --git a/src/QuantUtils.cc b/src/QuantUtils.cc
+index a1a640b2..d7be9564 100644
+--- a/src/QuantUtils.cc
++++ b/src/QuantUtils.cc
+@@ -18,11 +18,46 @@
+ 
+ #include "fbgemm/FloatConversion.h"
+ #include "fbgemm/Types.h"
++#if defined(__loongarch__)
++#include "./QuantUtilsLoongArch.h"
++#endif
+ 
+ namespace fbgemm {
+ 
+ using namespace std;
+ 
++#if defined(__loongarch__)
++void FindMinMax(const float* m, float* min, float* max, int64_t len) {
++  if (len <= 0) {
++    *min = 0.0f;
++    *max = 0.0f;
++    return;
++  }
++  const auto isa = fbgemmInstructionSet();
++#ifdef FBGEMM_LOONGARCH_LASX
++  if (isa == inst_set_t::lasx) {
++    FindMinMaxLasx(m, min, max, len);
++    return;
++  }
++#endif
++#ifdef FBGEMM_LOONGARCH_LSX
++  if (isa == inst_set_t::lsx) {
++    FindMinMaxLsx(m, min, max, len);
++    return;
++  }
++#endif
++  (void)isa;
++  float lo = *m, hi = *m;
++  for (int64_t i = 1; i < len; ++i) {
++    lo = std::min(lo, m[i]);
++    hi = std::max(hi, m[i]);
++  }
++  *min = lo;
++  *max = hi;
++}
++#endif
++
++
+ // Use fp16_min as the small scale cutoff because we don't want to use scales in
+ // fp16 subnormal range. This is to be consistent with Glow and FakeLowP
+ // implementation for NNPI.
+diff --git a/src/QuantUtilsLASX.cc b/src/QuantUtilsLASX.cc
+new file mode 100644
+index 00000000..489dc4d7
+--- /dev/null
++++ b/src/QuantUtilsLASX.cc
+@@ -0,0 +1,40 @@
++/*
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ * All rights reserved.
++ *
++ * This source code is licensed under the BSD-style license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++#include "./QuantUtilsLoongArch.h"
++#include <lasxintrin.h>
++#include <algorithm>
++#include <bit>
++
++namespace fbgemm {
++void FindMinMaxLasx(const float* m, float* min, float* max, int64_t len) {
++  float lo = *m, hi = *m;
++  __m256 vlo = (__m256) __lasx_xvreplgr2vr_w(std::bit_cast<int32_t>(lo));
++  __m256 vhi = vlo;
++  int64_t i = 0;
++  constexpr int64_t lanes = 8;
++  for (; i <= len - lanes; i += lanes) {
++    const __m256 v = (__m256) __lasx_xvld(m + i, 0);
++    vlo = __lasx_xvfmin_s(vlo, v);
++    vhi = __lasx_xvfmax_s(vhi, v);
++  }
++  float min_buf[lanes], max_buf[lanes];
++  __lasx_xvst((__m256i) vlo, min_buf, 0);
++  __lasx_xvst((__m256i) vhi, max_buf, 0);
++  for (int j = 0; j < lanes; ++j) {
++    lo = std::min(lo, min_buf[j]);
++    hi = std::max(hi, max_buf[j]);
++  }
++  for (; i < len; ++i) {
++    lo = std::min(lo, m[i]);
++    hi = std::max(hi, m[i]);
++  }
++  *min = lo;
++  *max = hi;
++}
++} // namespace fbgemm
+diff --git a/src/QuantUtilsLSX.cc b/src/QuantUtilsLSX.cc
+new file mode 100644
+index 00000000..e451a766
+--- /dev/null
++++ b/src/QuantUtilsLSX.cc
+@@ -0,0 +1,40 @@
++/*
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ * All rights reserved.
++ *
++ * This source code is licensed under the BSD-style license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++#include "./QuantUtilsLoongArch.h"
++#include <lsxintrin.h>
++#include <algorithm>
++#include <bit>
++
++namespace fbgemm {
++void FindMinMaxLsx(const float* m, float* min, float* max, int64_t len) {
++  float lo = *m, hi = *m;
++  __m128 vlo = (__m128) __lsx_vreplgr2vr_w(std::bit_cast<int32_t>(lo));
++  __m128 vhi = vlo;
++  int64_t i = 0;
++  constexpr int64_t lanes = 4;
++  for (; i <= len - lanes; i += lanes) {
++    const __m128 v = (__m128) __lsx_vld(m + i, 0);
++    vlo = __lsx_vfmin_s(vlo, v);
++    vhi = __lsx_vfmax_s(vhi, v);
++  }
++  float min_buf[lanes], max_buf[lanes];
++  __lsx_vst((__m128i) vlo, min_buf, 0);
++  __lsx_vst((__m128i) vhi, max_buf, 0);
++  for (int j = 0; j < lanes; ++j) {
++    lo = std::min(lo, min_buf[j]);
++    hi = std::max(hi, max_buf[j]);
++  }
++  for (; i < len; ++i) {
++    lo = std::min(lo, m[i]);
++    hi = std::max(hi, m[i]);
++  }
++  *min = lo;
++  *max = hi;
++}
++} // namespace fbgemm
+diff --git a/src/QuantUtilsLoongArch.h b/src/QuantUtilsLoongArch.h
+new file mode 100644
+index 00000000..f4d59cdb
+--- /dev/null
++++ b/src/QuantUtilsLoongArch.h
+@@ -0,0 +1,15 @@
++/*
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ * All rights reserved.
++ *
++ * This source code is licensed under the BSD-style license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++#pragma once
++#include <cstdint>
++
++namespace fbgemm {
++void FindMinMaxLsx(const float* m, float* min, float* max, int64_t len);
++void FindMinMaxLasx(const float* m, float* min, float* max, int64_t len);
++} // namespace fbgemm
+diff --git a/src/Reduce.h b/src/Reduce.h
+new file mode 100644
+index 00000000..0bcbb485
+--- /dev/null
++++ b/src/Reduce.h
+@@ -0,0 +1,44 @@
++/*
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ * All rights reserved.
++ *
++ * This source code is licensed under the BSD-style license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++
++#pragma once
++
++#include <cstdint>
++#if defined(__loongarch__)
++#include "fbgemm/Utils.h"
++#include <numeric>
++#else
++#include "./OptimizedKernelsAvx2.h"
++#endif
++
++namespace fbgemm {
++#if defined(__loongarch__)
++int32_t reduceLSX(const uint8_t*, int);
++int32_t reduceLASX(const uint8_t*, int);
++#endif
++inline int32_t reduceU8(const uint8_t* input, int length) {
++#if defined(__loongarch__)
++  const auto isa = fbgemmInstructionSet();
++#ifdef FBGEMM_LOONGARCH_LASX
++  if (isa == inst_set_t::lasx) {
++    return reduceLASX(input, length);
++  }
++#endif
++#ifdef FBGEMM_LOONGARCH_LSX
++  if (isa == inst_set_t::lsx) {
++    return reduceLSX(input, length);
++  }
++#endif
++  (void)isa;
++  return std::accumulate(input, input + length, int32_t{0});
++#else
++  return reduceAvx2(input, length);
++#endif
++}
++} // namespace fbgemm
+diff --git a/src/TransposeUtils.cc b/src/TransposeUtils.cc
+index cb1cb58d..5488b618 100644
+--- a/src/TransposeUtils.cc
++++ b/src/TransposeUtils.cc
+@@ -54,6 +54,8 @@ void transpose_simd(
+   } else {
+     transpose_ref<T>(M, N, src, ld_src, dst, ld_dst);
+   }
++#elif defined(__loongarch__)
++  transpose_ref<T>(M, N, src, ld_src, dst, ld_dst);
+ #else
+   static const auto iset = fbgemmInstructionSet();
+   // Run time CPU detection
+diff --git a/src/Utils.cc b/src/Utils.cc
+index 184af115..43e152da 100644
+--- a/src/Utils.cc
++++ b/src/Utils.cc
+@@ -128,6 +128,8 @@ std::optional<bool> g_Avx512_Ymm_enabled{std::nullopt};
+ inst_set_t fbgemmEnvGetIsa() {
+   static const char* isa_env = "FBGEMM_ENABLE_INSTRUCTIONS";
+   static const std::unordered_map<std::string, inst_set_t> isaMap = {
++      {"LSX", inst_set_t::lsx},
++      {"LASX", inst_set_t::lasx},
+       {"AVX2", inst_set_t::avx2},
+       {"AVX512", inst_set_t::avx512},
+       {"AVX512_E1", inst_set_t::avx512_vnni},
+@@ -139,7 +141,7 @@ inst_set_t fbgemmEnvGetIsa() {
+     return inst_set_t::anyarch;
+   }
+ 
+-#ifdef __aarch64__
++#if defined(__aarch64__)
+ #ifdef VLOG
+   VLOG(0) << "[" << env << "] not supported on aarch64";
+ #endif
+@@ -152,6 +154,7 @@ inst_set_t fbgemmEnvGetIsa() {
+   return it == isaMap.end() ? inst_set_t::anyarch : it->second;
+ }
+ 
++#if !defined(__loongarch__)
+ bool fbgemmEnvAvx512_256Enabled() {
+   static const char* isa_env = "FBGEMM_ENABLE_AVX512_256";
+   const char* env = std::getenv(isa_env);
+@@ -159,7 +162,7 @@ bool fbgemmEnvAvx512_256Enabled() {
+     return false;
+   }
+ 
+-#ifdef __aarch64__
++#if defined(__aarch64__) || defined(__loongarch__)
+ #ifdef VLOG
+   VLOG(0) << "[" << env << "] not supported on aarch64";
+ #endif
+@@ -171,8 +174,12 @@ bool fbgemmEnvAvx512_256Enabled() {
+   return val == "true" || val == "1";
+ }
+ 
++#endif
++
+ std::unordered_map<inst_set_t, std::unordered_set<inst_set_t>> isaSupportMap = {
+     {inst_set_t::anyarch, {inst_set_t::anyarch}},
++    {inst_set_t::lsx, {inst_set_t::lsx, inst_set_t::anyarch}},
++    {inst_set_t::lasx, {inst_set_t::lasx, inst_set_t::lsx, inst_set_t::anyarch}},
+     {inst_set_t::avx2, {inst_set_t::avx2, inst_set_t::anyarch}},
+     {inst_set_t::avx512,
+      {inst_set_t::avx512, inst_set_t::avx512_ymm, inst_set_t::avx2}},
+@@ -206,7 +213,7 @@ std::unordered_map<inst_set_t, std::unordered_set<inst_set_t>> isaSupportMap = {
+  */
+ void fbgemmForceIsa(inst_set_t isa) {
+   g_forced_isa = isa;
+-#ifdef __aarch64__
++#if defined(__aarch64__)
+ #ifdef VLOG
+   VLOG(0) << "[anyarch] forced on aarch64";
+ #endif
+@@ -235,7 +242,9 @@ void fbgemmEnableAvx512Ymm(bool flag) {
+  */
+ inst_set_t fbgemmInstructionSet() {
+   static const inst_set_t env_forced_isa = fbgemmEnvGetIsa();
++#if !defined(__loongarch__)
+   static const bool isAvx512_Ymm_enabled = fbgemmEnvAvx512_256Enabled();
++#endif
+ 
+   if (fbgemmHasArmSveSupport()) {
+     return inst_set_t::sve;
+@@ -247,6 +256,14 @@ inst_set_t fbgemmInstructionSet() {
+     inst_set_t isa = inst_set_t::anyarch;
+     // Check environment
+     if (cpuinfo_initialize()) {
++#if defined(__loongarch__)
++#ifdef FBGEMM_LOONGARCH_LASX
++      if (cpuinfo_has_loongarch_lasx()) return inst_set_t::lasx;
++#endif
++#ifdef FBGEMM_LOONGARCH_LSX
++      if (cpuinfo_has_loongarch_lsx()) return inst_set_t::lsx;
++#endif
++#else
+       const bool isXeonD = fbgemmIsIntelXeonD() &&
+           (g_Avx512_Ymm_enabled.value_or(isAvx512_Ymm_enabled));
+       if (fbgemmHasAvx512VnniSupport()) {
+@@ -264,6 +281,7 @@ inst_set_t fbgemmInstructionSet() {
+       } else if (fbgemmHasAvx2Support()) {
+         isa = inst_set_t::avx2;
+       }
++#endif
+     }
+     return isa;
+   })();
+diff --git a/src/fp32/FbgemmFP32.cc b/src/fp32/FbgemmFP32.cc
+index dfa37cdb..e340d26c 100644
+--- a/src/fp32/FbgemmFP32.cc
++++ b/src/fp32/FbgemmFP32.cc
+@@ -24,8 +24,13 @@
+ #include "fbgemm/Fbgemm.h"
+ #include "fbgemm/FbgemmFPCommon.h"
+ 
++#if defined(__loongarch__)
++#include "../LoongArchFPKernels.h"
++#endif
++
+ namespace fbgemm {
+ 
++#if !defined(__loongarch__)
+ namespace {
+ // optimized kernels to cover all cases
+ // 2 in ?x2 should be the same as kernel_ncol_blocks.
+@@ -102,8 +107,13 @@ constexpr kernel_array_t<float> kernel_fp32_neon = {
+ #endif
+ } // namespace
+ 
++#endif // !defined(__loongarch__)
++
+ template <>
+ const isa_descriptor<float>& getIsaHandlers(inst_set_t isa) {
++#if defined(__loongarch__)
++  return getLoongArchIsaHandlers<float>(isa);
++#else
+   static isa_descriptor<float> avx2_descriptor{kernel_f32_avx2, partition_avx2};
+   static isa_descriptor<float> avx512_descriptor{
+       kernel_f32_avx512, partition_avx512};
+@@ -117,6 +127,9 @@ const isa_descriptor<float>& getIsaHandlers(inst_set_t isa) {
+ #endif
+ 
+   switch (isa) {
++    case inst_set_t::lsx:
++    case inst_set_t::lasx:
++      throw std::runtime_error("LoongArch ISA is not supported by this build");
+     case inst_set_t::sve:
+ #ifdef __aarch64__
+     case inst_set_t::anyarch:
+@@ -141,6 +154,7 @@ const isa_descriptor<float>& getIsaHandlers(inst_set_t isa) {
+   }
+ 
+   throw std::runtime_error("Unsupported uArch");
++#endif
+ }
+ 
+ #ifdef FBGEMM_FP32_FALLBACK_TO_REF_KERNEL

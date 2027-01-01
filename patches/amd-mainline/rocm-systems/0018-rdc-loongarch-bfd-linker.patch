@@ -1,0 +1,24 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: TheRock contributors <therockbot@amd.com>
+Date: Sun, 29 Nov 2026 18:00:00 +0800
+Subject: [PATCH] rdc: use BFD for LoongArch gRPC static linking
+
+Use the GNU linker on LoongArch to link GCC-built gRPC static archives.
+LLD rejects relocations from exception tables to discarded COMDAT sections
+in these archives.
+
+---
+diff --git a/projects/rdc/CMakeLists.txt b/projects/rdc/CMakeLists.txt
+--- a/projects/rdc/CMakeLists.txt
++++ b/projects/rdc/CMakeLists.txt
+@@ -161,6 +161,10 @@
+ 
+ # this must go after some CMAKE_* variables
+ project(${RDC} VERSION "${VERSION_STRING}" HOMEPAGE_URL "https://github.com/RadeonOpenCompute/rdc")
++
++if(CMAKE_SYSTEM_PROCESSOR STREQUAL "loongarch64")
++    add_link_options(-fuse-ld=bfd)
++endif()
+ 
+ # Include CMAKE_INSTALL_* variables
+ # this must go after project()

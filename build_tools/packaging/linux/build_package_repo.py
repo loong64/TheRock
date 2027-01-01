@@ -36,6 +36,7 @@ dev, or release builds. Ignored for ``rpm``.
 import argparse
 import datetime
 import hashlib
+import platform
 import shutil
 import subprocess
 import sys
@@ -95,8 +96,8 @@ def generate_release_file_with_checksums(
         None. Writes ``release_file`` on disk.
     """
     files_to_hash = [
-        (dists_dir / "Packages", "main/binary-amd64/Packages"),
-        (dists_dir / "Packages.gz", "main/binary-amd64/Packages.gz"),
+        (dists_dir / "Packages", f"main/{dists_dir.name}/Packages"),
+        (dists_dir / "Packages.gz", f"main/{dists_dir.name}/Packages.gz"),
     ]
 
     md5_entries: list[str] = []
@@ -133,7 +134,7 @@ def generate_release_file_with_checksums(
 Label: ROCm {release_type} Packages
 Suite: stable
 Codename: stable
-Architectures: amd64
+Architectures: {dists_dir.name.removeprefix("binary-")}
 Components: main
 Description: ROCm APT Repository
 Date: {datetime.datetime.now(datetime.timezone.utc):%a, %d %b %Y %H:%M:%S UTC}
@@ -207,7 +208,8 @@ def create_deb_repo(package_dir: Path | str, release_type: str) -> None:
     print("Creating APT repository...")
 
     package_path = Path(package_dir)
-    dists = package_path / "dists" / "stable" / "main" / "binary-amd64"
+    arch = "loong64" if platform.machine() == "loongarch64" else "amd64"
+    dists = package_path / "dists" / "stable" / "main" / f"binary-{arch}"
     pool = package_path / "pool" / "main"
 
     dists.mkdir(parents=True, exist_ok=True)
@@ -252,7 +254,7 @@ def create_rpm_repo(package_dir: Path | str) -> None:
     print("Creating RPM repository...")
 
     package_path = Path(package_dir)
-    arch_dir = package_path / "x86_64"
+    arch_dir = package_path / ("loongarch64" if platform.machine() == "loongarch64" else "x86_64")
     arch_dir.mkdir(parents=True, exist_ok=True)
 
     # Flat .rpm files from build_package.py → x86_64/ before createrepo_c.

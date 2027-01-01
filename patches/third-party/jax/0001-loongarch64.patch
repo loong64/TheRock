@@ -1,0 +1,1769 @@
+diff --git a/MODULE.bazel b/MODULE.bazel
+index 02b4314..9fb06bf 100644
+--- a/MODULE.bazel
++++ b/MODULE.bazel
+@@ -8,13 +8,37 @@ bazel_dep(name = "abseil-cpp", version = "20260526.0", repo_name = "com_google_a
+ bazel_dep(name = "apple_support", version = "2.8.0")
+ bazel_dep(name = "bazel_features", version = "1.50.0")
+ bazel_dep(name = "bazel_skylib", version = "1.9.0")
++single_version_override(
++    module_name = "boringssl",
++    patch_strip = 1,
++    patches = ["//third_party:boringssl_loongarch64.patch"],
++    version = "0.20250818.0",
++)
++
++single_version_override(
++    module_name = "highway",
++    patch_strip = 1,
++    patches = ["//third_party:highway_loongarch64.patch"],
++    version = "1.3.0",
++)
+ bazel_dep(name = "flatbuffers", version = "25.2.10", repo_name = "com_github_google_flatbuffers")
+ bazel_dep(name = "googletest", version = "1.17.0.bcr.2", repo_name = "com_google_googletest")
+ bazel_dep(name = "grpc", version = "1.78.0", repo_name = "com_github_grpc_grpc")
+ bazel_dep(name = "platforms", version = "1.1.0")
++single_version_override(
++    module_name = "platforms",
++    patch_strip = 1,
++    patches = ["//third_party:loongarch64.patch"],
++)
+ bazel_dep(name = "protobuf", version = "32.1", repo_name = "com_google_protobuf")
+ bazel_dep(name = "pybind11_bazel", version = "3.0.0")
+ bazel_dep(name = "rules_cc", version = "0.2.20")
++single_version_override(
++    module_name = "rules_go",
++    patch_strip = 1,
++    patches = ["//third_party:rules_go_loongarch64.patch"],
++    version = "0.59.0",
++)
+ bazel_dep(name = "rules_python", version = "2.2.0")
+ bazel_dep(name = "zlib", version = "1.3.2")
+ 
+@@ -31,6 +55,8 @@ archive_override(
+ bazel_dep(name = "xla")
+ archive_override(
+     module_name = "xla",
++    patch_strip = 1,
++    patches = ["//third_party/xla:loongarch64.patch"],
+     integrity = "sha256-RqSd1yI0HnU3C2JcPsTdX18daOEGxVAk9uJ0Dlzz4hE=",
+     strip_prefix = "xla-60d170b6b591ddaeee6c5da7c727a557d2fe5e06",
+     urls = ["https://github.com/ROCm/xla/archive/60d170b6b591ddaeee6c5da7c727a557d2fe5e06.tar.gz"],
+@@ -100,6 +126,7 @@ single_version_override(
+     module_name = "rules_python",
+     patch_strip = 1,
+     patches = [
++        "//third_party/py:loongarch64.patch",
+         "//third_party/py:rules_python_whl_abi_tags.patch",
+         # Upstreamed at https://github.com/bazel-contrib/rules_python/pull/3768
+         "//third_party/py:rules_python_local_wheel.patch",
+@@ -149,12 +176,36 @@ python.toolchain(python_version = "3.13")
+ python.toolchain(python_version = "3.14")
+ python.toolchain(python_version = "3.15")
+ 
++[python.single_version_platform_override(
++    platform = platform,
++    python_version = version,
++    sha256 = sha256,
++    strip_prefix = "python",
++    urls = ["https://github.com/loong64/python-build-standalone/releases/download/{}/cpython-{}+{}-{}-install_only.tar.gz".format(release, version, release, platform)],
++) for version, release, platform, sha256 in [
++    ("3.9.25", "20251101", "loongarch64-unknown-linux-gnu", "2d2ea0dc35524433e1a96d715470dd49814ec2ac7f9122e7e4a70c4a5260e869"),
++    ("3.10.20", "20260602", "loongarch64-unknown-linux-gnu", "4fa848aeefd87821c1655b97584840ca7f1e7156f4cee0ea5fa9373042ce199a"),
++    ("3.11.15", "20260602", "loongarch64-unknown-linux-gnu", "a97e8f723c88ba282546d5d4af662c361f09fb0e92fb3b6e23215bba143578e3"),
++    ("3.12.13", "20260602", "loongarch64-unknown-linux-gnu", "cf62c2a36849d443b8c9ed3483803c37a5f54d5f220659e81f74d0ba70fae503"),
++    ("3.13.13", "20260602", "loongarch64-unknown-linux-gnu", "70e451938407545358111abe28bfbd76e7d78583a6243f3a4202dc9b681492de"),
++    ("3.14.4", "20260425", "loongarch64-unknown-linux-gnu", "95d4aeb03c190c2f09a94aa6ff8119c6fcd83f96c93686c838777a7ec3b4c9f6"),
++    ("3.14.4", "20260425", "loongarch64-unknown-linux-gnu-freethreaded", "707ea65d2c7816695bf797e36cc36c0791ad70cfe4315dc343ca34cbc535c85c"),
++    ("3.15.0rc1", "20260825", "loongarch64-unknown-linux-gnu", "8a9a74c15a52b3f16b539fb9367d0558d751685e4fc1c9fa955568979671b89f"),
++    ("3.15.0rc1", "20260825", "loongarch64-unknown-linux-gnu-freethreaded", "8d0726ac9ffef2947c30bf97b64a8f9cd719e37d4e75e4c5bc255f8a7a63103c"),
++]]
++
+ ### Pypi
+ pip = use_extension("@rules_python//python/extensions:pip.bzl", "pip", dev_dependency = True)
++# JAX has separate free-threaded lock files only from Python 3.14.
++pip.default(
++    platform = "linux_loongarch64_freethreaded",
++    marker = "python_version >= '3.14'",
++)
+ 
+ [pip.parse(
+     download_only = True,
+-    experimental_index_url = "https://us-python.pkg.dev/ml-oss-artifacts-published/pypi-mirror/simple",
++    envsubst = ["PIP_INDEX_URL"],
++    experimental_index_url = "${PIP_INDEX_URL:-https://us-python.pkg.dev/ml-oss-artifacts-published/pypi-mirror/simple}",
+     extra_hub_aliases = {
+         "numpy": ["numpy_headers"],
+     },
+@@ -176,13 +227,14 @@ pip = use_extension("@rules_python//python/extensions:pip.bzl", "pip", dev_depen
+         "3.12",
+         "3.13",
+     ] else {
+-        "//build:requirements_lock_{}_ft.txt".format(python_version.replace(".", "_")): "linux_x86_64_freethreaded,windows_x86_64_freethreaded,linux_aarch64_freethreaded,osx_aarch64_freethreaded",
++        "//build:requirements_lock_{}_ft.txt".format(python_version.replace(".", "_")): "linux_x86_64_freethreaded,windows_x86_64_freethreaded,linux_aarch64_freethreaded,linux_loongarch64_freethreaded,osx_aarch64_freethreaded",
+     },
+     requirements_lock = "//build:requirements_lock_{}.txt".format(python_version.replace(".", "_")),
+     target_platforms = [
+         # Explicitly list both x86_64 and aarch64 to ensure cross-compilation works.
+         "{os}_x86_64",
+         "{os}_aarch64",
++        "linux_loongarch64",
+         "{os}_{arch}_freethreaded",
+     ],
+     whl_modifications = {
+diff --git a/build/BUILD.bazel b/build/BUILD.bazel
+index 6a5de1e..5ca6442 100644
+--- a/build/BUILD.bazel
++++ b/build/BUILD.bazel
+@@ -54,6 +54,9 @@ compile_pip_requirements(
+         "--build-isolation",
+         "--rebuild",
+         "--index-url=https://us-python.pkg.dev/ml-oss-artifacts-published/pypi-mirror/simple",
++        "--extra-index-url=https://gitlab.com/api/v4/projects/65746188/packages/pypi/simple",
++        "--no-reuse-hashes",
++        "--no-emit-index-url",
+     ],
+     generate_hashes = True,
+     requirements_txt = REQUIREMENTS_TXT,
+diff --git a/build/build.py b/build/build.py
+index 5a364b1..32c5741 100755
+--- a/build/build.py
++++ b/build/build.py
+@@ -535,6 +535,12 @@ async def main():
+     logging.debug("Target CPU: %s", args.target_cpu)
+     wheel_build_command_base.append(f"--cpu={args.target_cpu}")
+ 
++  # LoongArch's normal code model limits direct calls to 128 MiB.
++  if target_cpu == "loongarch64":
++    wheel_build_command_base.append("--copt=-mcmodel=medium")
++  if arch == "loongarch64":
++    wheel_build_command_base.append("--host_copt=-mcmodel=medium")
++
+   if args.disable_nccl:
+     logging.debug("Disabling NCCL")
+     wheel_build_command_base.append("--config=nonccl")
+diff --git a/build/requirements_lock_3_12.txt b/build/requirements_lock_3_12.txt
+index aa360d1..fa1e130 100644
+--- a/build/requirements_lock_3_12.txt
++++ b/build/requirements_lock_3_12.txt
+@@ -280,7 +280,17 @@ contourpy==1.3.3 ; python_full_version < '3.15' \
+     --hash=sha256:fd6ec6be509c787f1caf6b247f0b1ca598bef13f4ddeaa126b7658215529ba0f \
+     --hash=sha256:fd907ae12cd483cd83e414b12941c632a969171bf90fc937d0c9f268a31cafff \
+     --hash=sha256:fd914713266421b7536de2bfa8181aa8c699432b6763a0ea64195ebe28bff6a9 \
+-    --hash=sha256:fde6c716d51c04b1c25d0b90364d0be954624a0ee9d60e23e850e8d48353d07a
++    --hash=sha256:fde6c716d51c04b1c25d0b90364d0be954624a0ee9d60e23e850e8d48353d07a \
++    --hash=sha256:03391acbd933a19ee3fd84427551729dc38557ba8d2c8a92a85afb9b0c93257a \
++    --hash=sha256:0aed334afac805ddab59f3f52331c85fb9fa2aa79ce3657d7553552f95eb0749 \
++    --hash=sha256:18240edde4e71498ea65cea18b66cd0e01bc85238ac7ced7d9fc8a8fff628dc9 \
++    --hash=sha256:2ff8421460b049ea5badea8bbb65b85b06f06bc64b8abe1057085b1a346142f4 \
++    --hash=sha256:338cfb4205aac3df12a94d0ea5afa3706c4137be58d7b4d202e1a99da0e85f6d \
++    --hash=sha256:3999baa83dc1cf90564ad292e0d0c85cad38c0d503d9249fb7acbdde04c966f0 \
++    --hash=sha256:6a077ea1c2b980caeb6cd3f6a7eb74d0fde1607263caa72de69f60dd25c76f39 \
++    --hash=sha256:6c25d0467777669adae474f46ec807293db6d2c9ef24342130c1d60b2dfacd30 \
++    --hash=sha256:8ed452af765137699fd9ffba41a45590bfcf8b99058345f56d073382fc65095e \
++    --hash=sha256:9d6ace31af63fc516eb5b11ba4a6cf3e3d28be043bd448e1cd09456a30d3f0d7
+     # via matplotlib
+ cycler==0.12.1 ; python_full_version < '3.15' \
+     --hash=sha256:85cef7cff222d8644161529808465972e51340599459b8ac3ccbac5a854e0d30 \
+@@ -419,7 +429,21 @@ grpcio==1.83.0 ; python_full_version < '3.14' \
+     --hash=sha256:f4cee5fc86e84a0cf7ad1574b454c3320e087c07f55b7df5dc0ac6a873fb90c0 \
+     --hash=sha256:f5e822a7e7d03282f6ad225e710493c48b9057a353358344a5f7c42b2b37618d \
+     --hash=sha256:f5f410d7c2903eabb34789dfd6342eef04af1ad459943936b7e09a9f5bd417b9 \
+-    --hash=sha256:fba099b716e73512d61b97f71ea3c31a72abb36904036e316bf4dd148ca8dcc8
++    --hash=sha256:fba099b716e73512d61b97f71ea3c31a72abb36904036e316bf4dd148ca8dcc8 \
++    --hash=sha256:1350d0b9ca8aec414c1e2bb54f8587dd12d1f298a19ece5a36a53b51ea78eb36 \
++    --hash=sha256:195e538f47231beb261c0831a5bf26ca74c8dade1040c1b3278213b07a11bac1 \
++    --hash=sha256:24baa98dd20a29d37717a72b5309243ccf83f96275d3ce60c795e198076b5b71 \
++    --hash=sha256:3d09d808df8833f0b2b1891204011ed85e94bdc9675d741c7447d30f7b6b1f34 \
++    --hash=sha256:3d3f4a9536283c54a6f38110025705eeb2bb7e2ccf16cddbb22382eadde183b0 \
++    --hash=sha256:52b89536474677b6f7ac54f43bb4407bcab7bc11ffdc7363af9d8f0acb720cc4 \
++    --hash=sha256:71b237486781e43a0a28f89731112ab18ce5d385d32a28db9639bb1dd59e4da4 \
++    --hash=sha256:73d96c4e8469500e99cc67a7d7d06f17aa3138194be9cc275822f32c1d406252 \
++    --hash=sha256:a7d86b43befc47be9c42dc33a186263033441ea1646bb8659f913acba1102f98 \
++    --hash=sha256:acaa2195ddc17674266165e4a7253a341553494ae1082d1c91555477cb2fc042 \
++    --hash=sha256:bbf42222385ec370baf19212ceb628beb73a6c74bc211cdd217aaf82d38c5a71 \
++    --hash=sha256:c381ca5e9b55835a6a4277ad37b23bd20b206957aa3782b098b712189cae8631 \
++    --hash=sha256:e828f779d671bfe3ba7ce8de37230e2605c2840c73fbd94da2f0008f5fa7bc2b \
++    --hash=sha256:f7652c5b74d8eebe07293f64b69b17dbf9e4e6b4777d02c1c1d21ce6cf28c7fc
+     # via tensorflow
+ h5py==3.14.0 ; python_full_version < '3.14' \
+     --hash=sha256:016e89d3be4c44f8d5e115fab60548e518ecd9efe9fa5c5324505a90773e6f03 \
+@@ -447,7 +471,12 @@ h5py==3.14.0 ; python_full_version < '3.14' \
+     --hash=sha256:e8cbaf6910fa3983c46172666b0b8da7b7bd90d764399ca983236f2400436eeb \
+     --hash=sha256:ef9603a501a04fcd0ba28dd8f0995303d26a77a980a1f9474b3417543d4c6174 \
+     --hash=sha256:f30dbc58f2a0efeec6c8836c97f6c94afd769023f44e2bb0ed7b17a16ec46088 \
+-    --hash=sha256:f5cc1601e78027cedfec6dd50efb4802f018551754191aeb58d948bd3ec3bd7a
++    --hash=sha256:f5cc1601e78027cedfec6dd50efb4802f018551754191aeb58d948bd3ec3bd7a \
++    --hash=sha256:52e00fee6899d0e945f8191c951394db99e5f7c930f58341fb9a70ed6e21a1be \
++    --hash=sha256:6655daf5e4f375da68dffae5c9fdaf3f852c41d504bbfbd7238d3e49d91bba6b \
++    --hash=sha256:73e1a62f386d025e4bb098c265c003ba6d5cd71cb5513c0c0ab34a6c21c519f1 \
++    --hash=sha256:9b564e3e4f01493efa334a4e0338c5ac5c56cf1a21fb51abaa68b7dac19ee94b \
++    --hash=sha256:fc27327833f6fbdb5c478e6537bca9a0cb349b27f04367766d5406ac38a8b3ab
+     # via
+     #   keras
+     #   tensorflow
+@@ -516,7 +545,21 @@ hypothesis==6.165.7 \
+     --hash=sha256:f3760432b5a208581b387afebad424270f87cebb610fa6cc9de56a78a20603bb \
+     --hash=sha256:f3b926e12d2314ac225c7ad04d4dfab6ae6b62a4c0a41566cbce4d20c152eb6a \
+     --hash=sha256:f7aa3e09e5976d2a4b0c7fa295debe4f4ccb221ba93f09d58a755c1aec863d7e \
+-    --hash=sha256:fe32ce174c50ceb034ba9ed02cea889bc5d8d8d4fbb31aea65b5ff3cebcee72a
++    --hash=sha256:fe32ce174c50ceb034ba9ed02cea889bc5d8d8d4fbb31aea65b5ff3cebcee72a \
++    --hash=sha256:02578cfc8842bb7244e4bdeed57f93b689cbb7ef3cca8828b93b025d461f971f \
++    --hash=sha256:0942f375ccd0b3c8e136909be955ace027d59510e4fc74dda202fbf6c7c427ac \
++    --hash=sha256:2217e0f8e6e207c66b2b724f2b5528184fbdac97a3620ab7070f10dd1495de20 \
++    --hash=sha256:36b60298d2fafdbb5401fd140ca5dcd821226e50c9ab1345f83262a3448378ed \
++    --hash=sha256:42a987a232371bb9aed1d8584e803bf2da8e2859cf62db215436b9b019dfe590 \
++    --hash=sha256:55b57af85a1a9366eba61ebba2eb78cedd1c92d5837adf0011f4fbec08a531cf \
++    --hash=sha256:7cad842803bd9c06c82e4aacf761dfda6887e08a318dcd42758dc27d35798523 \
++    --hash=sha256:86fd0f6a40cd7fd86cdb91b38cb434b0cce076b8d53415384bdfef5bd5348b83 \
++    --hash=sha256:89fa1c92a5014e70638e7a36f44655c3955f06cdeeecee783cc89ebdb848e57e \
++    --hash=sha256:94ed4d681129470084f07dad40d10657179f8e869d40fa8862da582da029d9a3 \
++    --hash=sha256:b6b06f2a77f81fbb78e190e073079604d65a4300e02e79342ba01c61e80f5334 \
++    --hash=sha256:de60c1f8d40721fb77c8a48c7223db3755e12ce1b8707d55fb0d9b8861729ce4 \
++    --hash=sha256:f5ccf80eb8eecc4511445406425455fae4f49c50d489e8b56392db1beb89b554 \
++    --hash=sha256:f9927ed1943d24e98dbed42e19d69145d5a819b670cd402bdaa15ad258988344
+     # via -r build/test-requirements.txt
+ idna==3.18 ; python_full_version < '3.14' \
+     --hash=sha256:7f952cbe720b688055e3f87de14f5c3e5fdaa8bc3928985c4077ca689de849a2 \
+@@ -702,7 +745,19 @@ kiwisolver==1.5.0 ; python_full_version < '3.15' \
+     --hash=sha256:fc20894c3d21194d8041a28b65622d5b86db786da6e3cfe73f0c762951a61167 \
+     --hash=sha256:fc4d3f1fb9ca0ae9f97b095963bc6326f1dbfd3779d6679a1e016b9baaa153d3 \
+     --hash=sha256:fd40bb9cd0891c4c3cb1ddf83f8bbfa15731a248fdc8162669405451e2724b09 \
+-    --hash=sha256:ff710414307fefa903e0d9bdf300972f892c23477829f49504e59834f4195398
++    --hash=sha256:ff710414307fefa903e0d9bdf300972f892c23477829f49504e59834f4195398 \
++    --hash=sha256:14e0d44481551f561aa19e1e646c98e0b7580abc3d64e4c3d720f5917434332c \
++    --hash=sha256:21ffe6767dd5e5a40363102dd036de820236415f74905697cd3b7b131c32cbba \
++    --hash=sha256:2340df916788016c891356ac163ac6d58218c74473b8b53402cf2e15d01306c4 \
++    --hash=sha256:26607b8c782c9662e37911a32227106659dded403de28fcb51d28a42aec48cb2 \
++    --hash=sha256:47b4ecc19f26ab2f710ac8b2e4e2dc70ff998cc57fd981ba64642a65b6533782 \
++    --hash=sha256:50080e013e038156253273642e1b937026d2193172df0aa2aea1cec423abd655 \
++    --hash=sha256:5e2a5e367e63b42cb964b7f0772e175a858ba88707985c19d46a75b52e691c27 \
++    --hash=sha256:ca34c1bf354788b9f43f7eb5d52c291e0a1189d8d111da977b7715d1eea63f6b \
++    --hash=sha256:e0b808fde3c4ea4d7a6f10fd11a942efa29e0d67705ce888f63bffb7b90c8fcb \
++    --hash=sha256:e3b2a848d7233af2011232926b4ff66a8e175f42821117e5f081c52f26680a21 \
++    --hash=sha256:f20d5a5f16c4eba8adde96cc1ca3489b872c4a87af30f1f4de5f2ed32ed4fc3c \
++    --hash=sha256:ff1e24985453d7076f54db5076d3414709b6a71f510a4f73d6fe3f1511e0e0e1
+     # via matplotlib
+ libclang==18.1.1 ; python_full_version < '3.14' \
+     --hash=sha256:0b2e143f0fac830156feb56f9231ff8338c20aecfe72b4ffe96f19e5a1dbb69a \
+@@ -714,7 +769,9 @@ libclang==18.1.1 ; python_full_version < '3.14' \
+     --hash=sha256:83ce5045d101b669ac38e6da8e58765f12da2d3aafb3b9b98d88b286a60964d8 \
+     --hash=sha256:a1214966d08d73d971287fc3ead8dfaf82eb07fb197680d8b3859dbbbbf78250 \
+     --hash=sha256:c533091d8a3bbf7460a00cb6c1a71da93bffe148f172c7d03b1c31fbf8aa2a0b \
+-    --hash=sha256:cf4a99b05376513717ab5d82a0db832c56ccea4fd61a69dbb7bccf2dfb207dbe
++    --hash=sha256:cf4a99b05376513717ab5d82a0db832c56ccea4fd61a69dbb7bccf2dfb207dbe \
++    --hash=sha256:5df0b395c100f274f52891ed62777caf555c636b4de24ecfae6b0db75484207a \
++    --hash=sha256:fd95c1ef682aef747d3ae04a64ba0cbd12676b8a348f5596298cf5f233a284e1
+     # via tensorflow
+ libtpu==0.0.46 ; platform_machine == 'x86_64' and sys_platform == 'linux' \
+     --hash=sha256:194872987833569e68c2d7cac134cedd0832f440c470474ccbfe301a7fd23212 \
+@@ -775,7 +832,17 @@ matplotlib==3.11.1 ; python_full_version < '3.15' \
+     --hash=sha256:dadfe80797174e2984aae3be0b77594a3c72d2c0a40fbd4a0de48d2728caf3ae \
+     --hash=sha256:e15ef41507f3d525f46154ac9e3ae785dacde9f20e593a25de8986267892ef74 \
+     --hash=sha256:e4b9ac2f1f607ecda2af90a5232beee2af7582fce1cc30c4b6a1b012dc21ee99 \
+-    --hash=sha256:f2912f647f3fbe1ccf085f91e213936f9101bead81a5e670565b1f1b3712f4fb
++    --hash=sha256:f2912f647f3fbe1ccf085f91e213936f9101bead81a5e670565b1f1b3712f4fb \
++    --hash=sha256:104d4339e822e3f236ff970d6a80ac820eaba7aed50da4aa0b9a390e09300dcf \
++    --hash=sha256:14998d9e1604f38ec9031ce7e371e94c8beacb5f66d1cf2f466979202998ddf9 \
++    --hash=sha256:2572e3a9370bd3f36d9e7b213ad2e062631f0cc361a11b2ae929ee245e398f2a \
++    --hash=sha256:346f918e1f0c3426ad8737827ea2059d5d1ffd54b2abfeea110f2ea7a9d50db0 \
++    --hash=sha256:574c81d1f0a0ad8af548aed364af46eb5e7d98f9170fe79429319094fcfea256 \
++    --hash=sha256:896447c8e7902984929dae1abc8bcb7e84652512e68159aaf6721520ef4e5dfb \
++    --hash=sha256:8daa367586801226a4da0330bfee39ad7cfbbf8756ecb62d4a58812e80716d0c \
++    --hash=sha256:b8da7a1b658ca2ef747d32f88de77d47369b5e84b88758cf9cbf504c2daefdd6 \
++    --hash=sha256:bbf0aacdb783076a6b4481bfc0c37c7f9f0d1b74dfe33707db5448b13e6d9317 \
++    --hash=sha256:bd16b580e17496bcd2b429154725a1e66697302f35e5bca3d8b75fdc730842a1
+     # via -r build/test-requirements.txt
+ mdurl==0.1.2 \
+     --hash=sha256:84008a41e51615a49fc9966191ff91509e3c40b939176e643fd50a5c2196b8f8 \
+@@ -821,7 +888,19 @@ ml-dtypes==0.6.0 \
+     --hash=sha256:f4adb4af61516510d786cf8c01851a66f6d3ddfa79e1144deaa5b40d8507231e \
+     --hash=sha256:f4f59f83c82ab480e924b988e7b1b4eb4de836dfcf5390c6f59148d1a00e1d02 \
+     --hash=sha256:f6cb525101b6b903779188c1e9e9490c343b455ab822883e02cf01e5547338d2 \
+-    --hash=sha256:fb87f46b4f7ad7b5d3ad8f4b452b024bd4229d44c8ff934798c1fe656210387a
++    --hash=sha256:fb87f46b4f7ad7b5d3ad8f4b452b024bd4229d44c8ff934798c1fe656210387a \
++    --hash=sha256:0776e2df6808725925904c40389984de6a6dae24dedee121a13335f185a75617 \
++    --hash=sha256:2af90cd3b755326436144c444a98569b03ec44406f03e3142dcba4d5c80dd71b \
++    --hash=sha256:2da1f41a82d1077584fe65f251487329979f6e55cb7d6d85255a28c3d2bee198 \
++    --hash=sha256:6795e4d30825e971d42c0ff3989272b6c7699323f17f4b5d825f25e65b70a64d \
++    --hash=sha256:732f78b2329851013d05b23dbad5529c88a5e0f272d7eb2d892ff776f26f0c5a \
++    --hash=sha256:83027791d2963ae91bd4bf4bf22784fa45a84210e240559600b79ccf2b72bc73 \
++    --hash=sha256:87f12ad8bf564f7a869f9ef849b7ec00ad529ee803550ce023a90e2996704194 \
++    --hash=sha256:99ba875efb00eea51be26420c76112baa067525e8abeb147bbc00160a29ce1c1 \
++    --hash=sha256:9a403198dad925e5d1b358a451fe8c6a60b54ee408255774ff4285bbb16a962b \
++    --hash=sha256:c54c008acf9015473031534930c49d4f57b0c949f3c9b7df37441b0d12f8fabf \
++    --hash=sha256:eee0ccc1764c998536d7575010f7245bf2152ef9853d53cc924e3f54cc0164f7 \
++    --hash=sha256:fec36efb65ec9863b34c3942ab683416806a7c12b89a58804155bfa8fb4078e9
+     # via
+     #   -r build/requirements.in
+     #   jax
+@@ -892,7 +971,15 @@ numpy==2.1.3 ; python_full_version < '3.14' \
+     --hash=sha256:ecc76a9ba2911d8d37ac01de72834d8849e55473457558e12995f4cd53e778e0 \
+     --hash=sha256:f55ba01150f52b1027829b50d70ef1dafd9821ea82905b63936668403c3b471e \
+     --hash=sha256:f653490b33e9c3a4c1c01d41bc2aef08f9475af51146e4a7710c450cf9761598 \
+-    --hash=sha256:fa2d1337dc61c8dc417fbccf20f6d1e139896a30721b7f1e832b2bb6ef4eb6c4
++    --hash=sha256:fa2d1337dc61c8dc417fbccf20f6d1e139896a30721b7f1e832b2bb6ef4eb6c4 \
++    --hash=sha256:3757e294921971f562393d3a185811bdd6c084e80d0ca750e92e6233d67c6a91 \
++    --hash=sha256:4e8977b172b5e800479cda5ac33abf48b8fb85e94079237940eaf4640971cd3b \
++    --hash=sha256:51b73a36307d60f3e98528bf74f2722168d44fc40bce721861835a87c9c61e42 \
++    --hash=sha256:583efdb14e86dcde75639a689fcaf29cb1d0b6c24db81e544b5fc8878af90ee6 \
++    --hash=sha256:b5b54fe779557574e7bec721badefb0d148a664e79853fdd4c7247495c6e3c10 \
++    --hash=sha256:cc1c8c9439e6bdc1edfc92e06daf6446315e246cd3f15f2f49ad3e2cc335667f \
++    --hash=sha256:d2fdbd8c781318835903f55bd643b8d301c532681081ec5ff5555fe6524cc34f \
++    --hash=sha256:d3bc264a79d7b0715e4fc7291d1c83a967b0ce4c195dd052130fa4cc8e006bec
+     # via
+     #   -r build/requirements.in
+     #   contourpy
+@@ -973,7 +1060,19 @@ numpy==2.5.2 ; python_full_version >= '3.14' \
+     --hash=sha256:eaa088384c46f519dacb93b7ec483a6d6b19a4a2085ae4f25ab9b1c43d387d1e \
+     --hash=sha256:eaca7ff36f0f52e2111ec71f169d8fd3e889e7ddc0d2592e0d703fd8d3ce8fac \
+     --hash=sha256:f06571a052127dc1b4e8b83029b4d1b20daa2b64a31cdd181fc6bc774e9000eb \
+-    --hash=sha256:fd0d703772bba096843785bd38371e31bb4a0c1151497ad5739d182114a73f7f
++    --hash=sha256:fd0d703772bba096843785bd38371e31bb4a0c1151497ad5739d182114a73f7f \
++    --hash=sha256:1080bb37ce43a2545b4285c7508e3fc76b9100e0e25ad63967b393f4d271a0a6 \
++    --hash=sha256:3d571548e6f4dd921edfa00f02aaf68ebe0a7c4fdaeabf8b2394f7fdab048f2e \
++    --hash=sha256:5b031dedc2d639d20580e971ae72628a4d66f533a8c4fe112ca48d4f82e03e53 \
++    --hash=sha256:87bfde9c12d36202f7ed5bba79457eb67e3af89e7378a0d4f3b030538175f937 \
++    --hash=sha256:9bd995008e6ef126eb67a5e83bd77e3cd51b1e6ad71c8e3fc1025925fa564cd3 \
++    --hash=sha256:add68104c3df3466153a130de5ec1b0672188d81e639340a4bbd4d34cfc5fd7d \
++    --hash=sha256:b64a6639928bd6b7b8d433579438887c1129799a728dfec56f9e59f5af78b46d \
++    --hash=sha256:c19a4eccd1a6c7e5f95e13b738b0e5c2b074737886d8e8c7a5a6d875b69ac374 \
++    --hash=sha256:c3c03ae67890039aac59568f28dbcc64756c343eaa8f05756547c2b1c3ee11f8 \
++    --hash=sha256:cf9a496e1fa4906aa6738ab14da4222f057533950ceb5cb47f193eec166dceea \
++    --hash=sha256:e8e35e8610bb5d5e4281ac8b6276a1ac9aeac6fe8580a803e83e8bb589aba59c \
++    --hash=sha256:ebb502523adb6d77e1cfdd9fd9e6f2f39acb8dab25768c7de653a4045aec43ee
+     # via
+     #   -r build/requirements.in
+     #   contourpy
+@@ -1261,7 +1360,15 @@ optree==0.19.1 ; python_full_version < '3.14' \
+     --hash=sha256:f5d8ccf4f38327efef9e17b399a7d911482cb73f022815cf7f649aea5cef5e8f \
+     --hash=sha256:f61a01ed9991193ed6f3db8e956ede05218190a32ca2ddfb71cfc40c8daba1d5 \
+     --hash=sha256:f658fa46305b2bdccdc5bb2cb07818aeaef88a1085499deda5be48a0a58d2971 \
+-    --hash=sha256:fff5fd89a9b333d91a05a7ca2e66c8e6632d0bdbc94c1725a341b77001f09511
++    --hash=sha256:fff5fd89a9b333d91a05a7ca2e66c8e6632d0bdbc94c1725a341b77001f09511 \
++    --hash=sha256:0807e55bad91ccb352efb0c92ad0c6928f7522c4e98ad19db4871c95352bf9a7 \
++    --hash=sha256:0b21daaf826f6ee2b4f02c8a6eed749f51bbd4c1598911e9ce2ccdda9739656f \
++    --hash=sha256:13387ea29d3ffa81413a9178970ffe1464de7bfbe099bc2e1cfb7c8a3cd1a80e \
++    --hash=sha256:229ed5cfedf6e9c3d3403b20c4be072dcca387647081e6b329898263f1997520 \
++    --hash=sha256:36e3a3fcbc22b63ad1efe488bb9e7cf61e01ec7e554b27d705dc41c5509f6736 \
++    --hash=sha256:7b24d2bc9cd3e6bddac683bbaab63f4dcd4ff6e329b6fd7bf7c2b0d636c8e902 \
++    --hash=sha256:b014ac87796232b90c9e706ce90bfe40bfb810e38a15048862c050a6e1e3102d \
++    --hash=sha256:b44cb6b402f43e0d55616a5c3c096c2c2d63c8d881748ba3aa592ef1df77646c
+     # via keras
+ optype[numpy]==0.18.0 \
+     --hash=sha256:91822ed8516e7a4f225ba53d30f291776c35f31553fb952d7cda98286679c5a6 \
+@@ -1365,7 +1472,20 @@ pillow==12.3.0 \
+     --hash=sha256:fbd139c8447d25dd750ab79ee274cc5e1fe80fc56340ab10b18a195e1b6eca3e \
+     --hash=sha256:fdafc9cce40277e0f7a0feabce0ee50dd2fa1800f3b38015e51296b5e814048d \
+     --hash=sha256:fe3cca2e4e8a592be0f269a1ca4835c25199d9f3ce815c8491048f785b0a0198 \
+-    --hash=sha256:ffd0c5368496f41b0944be820fcb7a838aa6e623d250b01acf2643939c3f99d7
++    --hash=sha256:ffd0c5368496f41b0944be820fcb7a838aa6e623d250b01acf2643939c3f99d7 \
++    --hash=sha256:1721f9b9b1e51c140452e0126a09e75850594916b9275d6e687a46552cb453d6 \
++    --hash=sha256:2aa8ab7815c6db52d50c9477942118cfbb52a644dc48121e091b8bb0cd2defd6 \
++    --hash=sha256:5402cbd5ec50ee17733dcbfcecd6c2fb8846433d272f6b47e8d4aba124b1a71d \
++    --hash=sha256:55ce25c8b65629d66bb3c30387af30f94915de0211f8bf46bc3614ac4ce03481 \
++    --hash=sha256:61c6f689ce0c3aa0114bdf910bc19cf7de898802b88c6292a8e1d7389a01dd3b \
++    --hash=sha256:6f53056a46945a6fc3b1296ee67ef7fd36c26922d8f72e5ea9d47271f3f49843 \
++    --hash=sha256:8c09d57abf76db7e070483f6b98e9b042436e06daa838cf226ef6e9f9c9835e7 \
++    --hash=sha256:9ff0479b49744dbb60b22ec6009ff8a2c0ecb3b41937b0ae9884d213424d95d2 \
++    --hash=sha256:bc78ee91032ab84071c9a793770a1858b388d68cec6bbd309aeb6ef0b9e5be81 \
++    --hash=sha256:bf61f5e3443ea4a805ef6fc4414a403d34a7e9f29681c1c70ba523f6da90d71d \
++    --hash=sha256:ecb073e187ea6e7fb1977290203a88159054676e8abdc0b627eca875edf18b10 \
++    --hash=sha256:f07ee0f7639b1a7146a9bcbe55f29a12bc535ded927a663790bb0cc1a5095de2 \
++    --hash=sha256:f1521472422fb98dc7b57131efa24238310433532e444b73518dd29e630a67be
+     # via
+     #   -r build/test-requirements.txt
+     #   matplotlib
+@@ -1408,7 +1528,11 @@ psutil==7.2.2 \
+     --hash=sha256:eb7e81434c8d223ec4a219b5fc1c47d0417b12be7ea866e24fb5ad6e84b3d988 \
+     --hash=sha256:ed0cace939114f62738d808fdcecd4c869222507e266e574799e9c0faa17d486 \
+     --hash=sha256:eed63d3b4d62449571547b60578c5b2c4bcccc5387148db46e0c2313dad0ee00 \
+-    --hash=sha256:fd04ef36b4a6d599bbdb225dd1d3f51e00105f6d48a28f006da7f9822f2606d8
++    --hash=sha256:fd04ef36b4a6d599bbdb225dd1d3f51e00105f6d48a28f006da7f9822f2606d8 \
++    --hash=sha256:5379b840227d891cb16c8651f6a58568dac588e006ccdbd5e6a92a4641eb7d7d \
++    --hash=sha256:7af64210a64018b2925c3a9762f428b956fe81d8b07f85586305c472810a2e14 \
++    --hash=sha256:b61f35d9eb345120edc0d266e53ab939eeaa5a91d4dd6317891ed6e49176c698 \
++    --hash=sha256:c9bc4e8d36f4242c41349a6c44be9b26c3dbb0cb2fe9c879f8306fc2c3f014f9
+     # via portpicker
+ pyelftools==0.33 \
+     --hash=sha256:660d82dcbeb8e83d1702bd97f223f761625da06111c0cc988eac6b8ab0c1b61f \
+@@ -1493,7 +1617,15 @@ scipy==1.18.0 \
+     --hash=sha256:d88363fd9d8fbd3511bd273f1a49efb2a540773ddf92a91d57498ce7dd7f3e76 \
+     --hash=sha256:e40baea28ae7f5475c779741e2d90b1247c78531207b49c7030e698ff81cee3f \
+     --hash=sha256:f2a6af57bd9e4a75d70e4117e78a1bbee84f79ae3fbb6d0111005d6ebcc4cb8d \
+-    --hash=sha256:f351e0dd702687d12a402b867a1b4146a256923e1c38317cbc472f6372b94707
++    --hash=sha256:f351e0dd702687d12a402b867a1b4146a256923e1c38317cbc472f6372b94707 \
++    --hash=sha256:3bcb2ff8e6aa90da7285007631c0b709bce0e3915fff8202c97a1967c1ee9c1e \
++    --hash=sha256:5516242575f28c6a68e37f6245bdbe0863191296ee3226c0634ada8c25e76827 \
++    --hash=sha256:679decec316604d57b93aa390d380b185ed623878984f94353f7a9da4e503a75 \
++    --hash=sha256:7fba16fdc3a9316b8ca9b12724d2486b80e8396a7c062c41dbab260f09406d80 \
++    --hash=sha256:93e57f33b1e7f070a1d198935eb6dc3b3fc5fe914b4474fd777ed456fe636b14 \
++    --hash=sha256:9664be9b684657c9d6d52192fe9fd628dbd2d55c989727a3a97b1534d292ca9a \
++    --hash=sha256:c50e6b3263a275622e9c6bf95f449110abdf93fb3f2e3e941cac0626d2071c57 \
++    --hash=sha256:d5949e73b9c3664e28bf38214442ceb6f6fc243a4b956a417412e64bfbb412e6
+     # via
+     #   -r build/requirements.in
+     #   jax
+@@ -1783,5 +1915,19 @@ zstandard==0.25.0 ; python_full_version < '3.14' \
+     --hash=sha256:f604efd28f239cc21b3adb53eb061e2a205dc164be408e553b41ba2ffe0ca15c \
+     --hash=sha256:f67e8f1a324a900e75b5e28ffb152bcac9fbed1cc7b43f99cd90f395c4375344 \
+     --hash=sha256:fd7a5004eb1980d3cefe26b2685bcb0b17989901a70a1040d1ac86f1d898c551 \
+-    --hash=sha256:ffef5a74088f1e09947aecf91011136665152e0b4b359c42be3373897fb39b01
++    --hash=sha256:ffef5a74088f1e09947aecf91011136665152e0b4b359c42be3373897fb39b01 \
++    --hash=sha256:3ac488a9ed5149fe5a5738c36d7f221b2ced34232720b166c65e0895bf1d90aa \
++    --hash=sha256:3cae14854531addc74c5515db65877cd04c991d263a3f3d5ad234f00cea7b7fc \
++    --hash=sha256:4ff326a3696ab6d1af6d066535b7bf0e1651f13b39b372c0bb4855bd8de12df8 \
++    --hash=sha256:66ef4146d867b262e36f96e434081351c07c9a55f965cc341064f7c24216a488 \
++    --hash=sha256:6836509d63ddf59f04136634c1edd5befca26985c6058b080512bc0f94086ebd \
++    --hash=sha256:9236e1ffe5f90e18fc50609b79935786c8987cf7f759d9828eac2f58d0ebd832 \
++    --hash=sha256:abc2d5e95337f760014b1c5324e1174c1fb0db475637a56b8c5c6569844f3c9f \
++    --hash=sha256:afc157ba3bca4106f9ecc465d1ba7d7feef5cbad8ca37a640682fea0aa1a0c49 \
++    --hash=sha256:be3c671594e380f2f3c917e327b4504f879cd645550c5144d9ca0ca32f71ca82 \
++    --hash=sha256:efdbe44abb07d93e0fa5309713c7c6dc9f160fef676043f81c390f88bffd76c4 \
++    --hash=sha256:f3083f2893fb2e7c8d803b435e69f431bc43aa9d42d0664b0cce0fca958a8ebb \
++    --hash=sha256:f3922ef37b63d1b09130beb86e2205705caee0e5396e5dc0dafc6f9ea315ac7c \
++    --hash=sha256:f5f62ea15bb4b9aab7c0416b92020013d235f13afd1002ab9de76fd20d22f451 \
++    --hash=sha256:f9601e764bc1ccde787e108d07abdf5e7b7d00a9d7a87b15b6dfedd2225bb5fa
+     # via -r build/requirements.in
+diff --git a/build/requirements_lock_3_13.txt b/build/requirements_lock_3_13.txt
+index 1250457..4e97030 100644
+--- a/build/requirements_lock_3_13.txt
++++ b/build/requirements_lock_3_13.txt
+@@ -280,7 +280,17 @@ contourpy==1.3.3 ; python_full_version < '3.15' \
+     --hash=sha256:fd6ec6be509c787f1caf6b247f0b1ca598bef13f4ddeaa126b7658215529ba0f \
+     --hash=sha256:fd907ae12cd483cd83e414b12941c632a969171bf90fc937d0c9f268a31cafff \
+     --hash=sha256:fd914713266421b7536de2bfa8181aa8c699432b6763a0ea64195ebe28bff6a9 \
+-    --hash=sha256:fde6c716d51c04b1c25d0b90364d0be954624a0ee9d60e23e850e8d48353d07a
++    --hash=sha256:fde6c716d51c04b1c25d0b90364d0be954624a0ee9d60e23e850e8d48353d07a \
++    --hash=sha256:03391acbd933a19ee3fd84427551729dc38557ba8d2c8a92a85afb9b0c93257a \
++    --hash=sha256:0aed334afac805ddab59f3f52331c85fb9fa2aa79ce3657d7553552f95eb0749 \
++    --hash=sha256:18240edde4e71498ea65cea18b66cd0e01bc85238ac7ced7d9fc8a8fff628dc9 \
++    --hash=sha256:2ff8421460b049ea5badea8bbb65b85b06f06bc64b8abe1057085b1a346142f4 \
++    --hash=sha256:338cfb4205aac3df12a94d0ea5afa3706c4137be58d7b4d202e1a99da0e85f6d \
++    --hash=sha256:3999baa83dc1cf90564ad292e0d0c85cad38c0d503d9249fb7acbdde04c966f0 \
++    --hash=sha256:6a077ea1c2b980caeb6cd3f6a7eb74d0fde1607263caa72de69f60dd25c76f39 \
++    --hash=sha256:6c25d0467777669adae474f46ec807293db6d2c9ef24342130c1d60b2dfacd30 \
++    --hash=sha256:8ed452af765137699fd9ffba41a45590bfcf8b99058345f56d073382fc65095e \
++    --hash=sha256:9d6ace31af63fc516eb5b11ba4a6cf3e3d28be043bd448e1cd09456a30d3f0d7
+     # via matplotlib
+ cycler==0.12.1 ; python_full_version < '3.15' \
+     --hash=sha256:85cef7cff222d8644161529808465972e51340599459b8ac3ccbac5a854e0d30 \
+@@ -419,7 +429,21 @@ grpcio==1.83.0 ; python_full_version < '3.14' \
+     --hash=sha256:f4cee5fc86e84a0cf7ad1574b454c3320e087c07f55b7df5dc0ac6a873fb90c0 \
+     --hash=sha256:f5e822a7e7d03282f6ad225e710493c48b9057a353358344a5f7c42b2b37618d \
+     --hash=sha256:f5f410d7c2903eabb34789dfd6342eef04af1ad459943936b7e09a9f5bd417b9 \
+-    --hash=sha256:fba099b716e73512d61b97f71ea3c31a72abb36904036e316bf4dd148ca8dcc8
++    --hash=sha256:fba099b716e73512d61b97f71ea3c31a72abb36904036e316bf4dd148ca8dcc8 \
++    --hash=sha256:1350d0b9ca8aec414c1e2bb54f8587dd12d1f298a19ece5a36a53b51ea78eb36 \
++    --hash=sha256:195e538f47231beb261c0831a5bf26ca74c8dade1040c1b3278213b07a11bac1 \
++    --hash=sha256:24baa98dd20a29d37717a72b5309243ccf83f96275d3ce60c795e198076b5b71 \
++    --hash=sha256:3d09d808df8833f0b2b1891204011ed85e94bdc9675d741c7447d30f7b6b1f34 \
++    --hash=sha256:3d3f4a9536283c54a6f38110025705eeb2bb7e2ccf16cddbb22382eadde183b0 \
++    --hash=sha256:52b89536474677b6f7ac54f43bb4407bcab7bc11ffdc7363af9d8f0acb720cc4 \
++    --hash=sha256:71b237486781e43a0a28f89731112ab18ce5d385d32a28db9639bb1dd59e4da4 \
++    --hash=sha256:73d96c4e8469500e99cc67a7d7d06f17aa3138194be9cc275822f32c1d406252 \
++    --hash=sha256:a7d86b43befc47be9c42dc33a186263033441ea1646bb8659f913acba1102f98 \
++    --hash=sha256:acaa2195ddc17674266165e4a7253a341553494ae1082d1c91555477cb2fc042 \
++    --hash=sha256:bbf42222385ec370baf19212ceb628beb73a6c74bc211cdd217aaf82d38c5a71 \
++    --hash=sha256:c381ca5e9b55835a6a4277ad37b23bd20b206957aa3782b098b712189cae8631 \
++    --hash=sha256:e828f779d671bfe3ba7ce8de37230e2605c2840c73fbd94da2f0008f5fa7bc2b \
++    --hash=sha256:f7652c5b74d8eebe07293f64b69b17dbf9e4e6b4777d02c1c1d21ce6cf28c7fc
+     # via tensorflow
+ h5py==3.14.0 ; python_full_version < '3.14' \
+     --hash=sha256:016e89d3be4c44f8d5e115fab60548e518ecd9efe9fa5c5324505a90773e6f03 \
+@@ -447,7 +471,12 @@ h5py==3.14.0 ; python_full_version < '3.14' \
+     --hash=sha256:e8cbaf6910fa3983c46172666b0b8da7b7bd90d764399ca983236f2400436eeb \
+     --hash=sha256:ef9603a501a04fcd0ba28dd8f0995303d26a77a980a1f9474b3417543d4c6174 \
+     --hash=sha256:f30dbc58f2a0efeec6c8836c97f6c94afd769023f44e2bb0ed7b17a16ec46088 \
+-    --hash=sha256:f5cc1601e78027cedfec6dd50efb4802f018551754191aeb58d948bd3ec3bd7a
++    --hash=sha256:f5cc1601e78027cedfec6dd50efb4802f018551754191aeb58d948bd3ec3bd7a \
++    --hash=sha256:52e00fee6899d0e945f8191c951394db99e5f7c930f58341fb9a70ed6e21a1be \
++    --hash=sha256:6655daf5e4f375da68dffae5c9fdaf3f852c41d504bbfbd7238d3e49d91bba6b \
++    --hash=sha256:73e1a62f386d025e4bb098c265c003ba6d5cd71cb5513c0c0ab34a6c21c519f1 \
++    --hash=sha256:9b564e3e4f01493efa334a4e0338c5ac5c56cf1a21fb51abaa68b7dac19ee94b \
++    --hash=sha256:fc27327833f6fbdb5c478e6537bca9a0cb349b27f04367766d5406ac38a8b3ab
+     # via
+     #   keras
+     #   tensorflow
+@@ -516,7 +545,21 @@ hypothesis==6.165.7 \
+     --hash=sha256:f3760432b5a208581b387afebad424270f87cebb610fa6cc9de56a78a20603bb \
+     --hash=sha256:f3b926e12d2314ac225c7ad04d4dfab6ae6b62a4c0a41566cbce4d20c152eb6a \
+     --hash=sha256:f7aa3e09e5976d2a4b0c7fa295debe4f4ccb221ba93f09d58a755c1aec863d7e \
+-    --hash=sha256:fe32ce174c50ceb034ba9ed02cea889bc5d8d8d4fbb31aea65b5ff3cebcee72a
++    --hash=sha256:fe32ce174c50ceb034ba9ed02cea889bc5d8d8d4fbb31aea65b5ff3cebcee72a \
++    --hash=sha256:02578cfc8842bb7244e4bdeed57f93b689cbb7ef3cca8828b93b025d461f971f \
++    --hash=sha256:0942f375ccd0b3c8e136909be955ace027d59510e4fc74dda202fbf6c7c427ac \
++    --hash=sha256:2217e0f8e6e207c66b2b724f2b5528184fbdac97a3620ab7070f10dd1495de20 \
++    --hash=sha256:36b60298d2fafdbb5401fd140ca5dcd821226e50c9ab1345f83262a3448378ed \
++    --hash=sha256:42a987a232371bb9aed1d8584e803bf2da8e2859cf62db215436b9b019dfe590 \
++    --hash=sha256:55b57af85a1a9366eba61ebba2eb78cedd1c92d5837adf0011f4fbec08a531cf \
++    --hash=sha256:7cad842803bd9c06c82e4aacf761dfda6887e08a318dcd42758dc27d35798523 \
++    --hash=sha256:86fd0f6a40cd7fd86cdb91b38cb434b0cce076b8d53415384bdfef5bd5348b83 \
++    --hash=sha256:89fa1c92a5014e70638e7a36f44655c3955f06cdeeecee783cc89ebdb848e57e \
++    --hash=sha256:94ed4d681129470084f07dad40d10657179f8e869d40fa8862da582da029d9a3 \
++    --hash=sha256:b6b06f2a77f81fbb78e190e073079604d65a4300e02e79342ba01c61e80f5334 \
++    --hash=sha256:de60c1f8d40721fb77c8a48c7223db3755e12ce1b8707d55fb0d9b8861729ce4 \
++    --hash=sha256:f5ccf80eb8eecc4511445406425455fae4f49c50d489e8b56392db1beb89b554 \
++    --hash=sha256:f9927ed1943d24e98dbed42e19d69145d5a819b670cd402bdaa15ad258988344
+     # via -r build/test-requirements.txt
+ idna==3.18 ; python_full_version < '3.14' \
+     --hash=sha256:7f952cbe720b688055e3f87de14f5c3e5fdaa8bc3928985c4077ca689de849a2 \
+@@ -702,7 +745,19 @@ kiwisolver==1.5.0 ; python_full_version < '3.15' \
+     --hash=sha256:fc20894c3d21194d8041a28b65622d5b86db786da6e3cfe73f0c762951a61167 \
+     --hash=sha256:fc4d3f1fb9ca0ae9f97b095963bc6326f1dbfd3779d6679a1e016b9baaa153d3 \
+     --hash=sha256:fd40bb9cd0891c4c3cb1ddf83f8bbfa15731a248fdc8162669405451e2724b09 \
+-    --hash=sha256:ff710414307fefa903e0d9bdf300972f892c23477829f49504e59834f4195398
++    --hash=sha256:ff710414307fefa903e0d9bdf300972f892c23477829f49504e59834f4195398 \
++    --hash=sha256:14e0d44481551f561aa19e1e646c98e0b7580abc3d64e4c3d720f5917434332c \
++    --hash=sha256:21ffe6767dd5e5a40363102dd036de820236415f74905697cd3b7b131c32cbba \
++    --hash=sha256:2340df916788016c891356ac163ac6d58218c74473b8b53402cf2e15d01306c4 \
++    --hash=sha256:26607b8c782c9662e37911a32227106659dded403de28fcb51d28a42aec48cb2 \
++    --hash=sha256:47b4ecc19f26ab2f710ac8b2e4e2dc70ff998cc57fd981ba64642a65b6533782 \
++    --hash=sha256:50080e013e038156253273642e1b937026d2193172df0aa2aea1cec423abd655 \
++    --hash=sha256:5e2a5e367e63b42cb964b7f0772e175a858ba88707985c19d46a75b52e691c27 \
++    --hash=sha256:ca34c1bf354788b9f43f7eb5d52c291e0a1189d8d111da977b7715d1eea63f6b \
++    --hash=sha256:e0b808fde3c4ea4d7a6f10fd11a942efa29e0d67705ce888f63bffb7b90c8fcb \
++    --hash=sha256:e3b2a848d7233af2011232926b4ff66a8e175f42821117e5f081c52f26680a21 \
++    --hash=sha256:f20d5a5f16c4eba8adde96cc1ca3489b872c4a87af30f1f4de5f2ed32ed4fc3c \
++    --hash=sha256:ff1e24985453d7076f54db5076d3414709b6a71f510a4f73d6fe3f1511e0e0e1
+     # via matplotlib
+ libclang==18.1.1 ; python_full_version < '3.14' \
+     --hash=sha256:0b2e143f0fac830156feb56f9231ff8338c20aecfe72b4ffe96f19e5a1dbb69a \
+@@ -714,7 +769,9 @@ libclang==18.1.1 ; python_full_version < '3.14' \
+     --hash=sha256:83ce5045d101b669ac38e6da8e58765f12da2d3aafb3b9b98d88b286a60964d8 \
+     --hash=sha256:a1214966d08d73d971287fc3ead8dfaf82eb07fb197680d8b3859dbbbbf78250 \
+     --hash=sha256:c533091d8a3bbf7460a00cb6c1a71da93bffe148f172c7d03b1c31fbf8aa2a0b \
+-    --hash=sha256:cf4a99b05376513717ab5d82a0db832c56ccea4fd61a69dbb7bccf2dfb207dbe
++    --hash=sha256:cf4a99b05376513717ab5d82a0db832c56ccea4fd61a69dbb7bccf2dfb207dbe \
++    --hash=sha256:5df0b395c100f274f52891ed62777caf555c636b4de24ecfae6b0db75484207a \
++    --hash=sha256:fd95c1ef682aef747d3ae04a64ba0cbd12676b8a348f5596298cf5f233a284e1
+     # via tensorflow
+ libtpu==0.0.46 ; platform_machine == 'x86_64' and sys_platform == 'linux' \
+     --hash=sha256:194872987833569e68c2d7cac134cedd0832f440c470474ccbfe301a7fd23212 \
+@@ -775,7 +832,17 @@ matplotlib==3.11.1 ; python_full_version < '3.15' \
+     --hash=sha256:dadfe80797174e2984aae3be0b77594a3c72d2c0a40fbd4a0de48d2728caf3ae \
+     --hash=sha256:e15ef41507f3d525f46154ac9e3ae785dacde9f20e593a25de8986267892ef74 \
+     --hash=sha256:e4b9ac2f1f607ecda2af90a5232beee2af7582fce1cc30c4b6a1b012dc21ee99 \
+-    --hash=sha256:f2912f647f3fbe1ccf085f91e213936f9101bead81a5e670565b1f1b3712f4fb
++    --hash=sha256:f2912f647f3fbe1ccf085f91e213936f9101bead81a5e670565b1f1b3712f4fb \
++    --hash=sha256:104d4339e822e3f236ff970d6a80ac820eaba7aed50da4aa0b9a390e09300dcf \
++    --hash=sha256:14998d9e1604f38ec9031ce7e371e94c8beacb5f66d1cf2f466979202998ddf9 \
++    --hash=sha256:2572e3a9370bd3f36d9e7b213ad2e062631f0cc361a11b2ae929ee245e398f2a \
++    --hash=sha256:346f918e1f0c3426ad8737827ea2059d5d1ffd54b2abfeea110f2ea7a9d50db0 \
++    --hash=sha256:574c81d1f0a0ad8af548aed364af46eb5e7d98f9170fe79429319094fcfea256 \
++    --hash=sha256:896447c8e7902984929dae1abc8bcb7e84652512e68159aaf6721520ef4e5dfb \
++    --hash=sha256:8daa367586801226a4da0330bfee39ad7cfbbf8756ecb62d4a58812e80716d0c \
++    --hash=sha256:b8da7a1b658ca2ef747d32f88de77d47369b5e84b88758cf9cbf504c2daefdd6 \
++    --hash=sha256:bbf0aacdb783076a6b4481bfc0c37c7f9f0d1b74dfe33707db5448b13e6d9317 \
++    --hash=sha256:bd16b580e17496bcd2b429154725a1e66697302f35e5bca3d8b75fdc730842a1
+     # via -r build/test-requirements.txt
+ mdurl==0.1.2 \
+     --hash=sha256:84008a41e51615a49fc9966191ff91509e3c40b939176e643fd50a5c2196b8f8 \
+@@ -821,7 +888,19 @@ ml-dtypes==0.6.0 \
+     --hash=sha256:f4adb4af61516510d786cf8c01851a66f6d3ddfa79e1144deaa5b40d8507231e \
+     --hash=sha256:f4f59f83c82ab480e924b988e7b1b4eb4de836dfcf5390c6f59148d1a00e1d02 \
+     --hash=sha256:f6cb525101b6b903779188c1e9e9490c343b455ab822883e02cf01e5547338d2 \
+-    --hash=sha256:fb87f46b4f7ad7b5d3ad8f4b452b024bd4229d44c8ff934798c1fe656210387a
++    --hash=sha256:fb87f46b4f7ad7b5d3ad8f4b452b024bd4229d44c8ff934798c1fe656210387a \
++    --hash=sha256:0776e2df6808725925904c40389984de6a6dae24dedee121a13335f185a75617 \
++    --hash=sha256:2af90cd3b755326436144c444a98569b03ec44406f03e3142dcba4d5c80dd71b \
++    --hash=sha256:2da1f41a82d1077584fe65f251487329979f6e55cb7d6d85255a28c3d2bee198 \
++    --hash=sha256:6795e4d30825e971d42c0ff3989272b6c7699323f17f4b5d825f25e65b70a64d \
++    --hash=sha256:732f78b2329851013d05b23dbad5529c88a5e0f272d7eb2d892ff776f26f0c5a \
++    --hash=sha256:83027791d2963ae91bd4bf4bf22784fa45a84210e240559600b79ccf2b72bc73 \
++    --hash=sha256:87f12ad8bf564f7a869f9ef849b7ec00ad529ee803550ce023a90e2996704194 \
++    --hash=sha256:99ba875efb00eea51be26420c76112baa067525e8abeb147bbc00160a29ce1c1 \
++    --hash=sha256:9a403198dad925e5d1b358a451fe8c6a60b54ee408255774ff4285bbb16a962b \
++    --hash=sha256:c54c008acf9015473031534930c49d4f57b0c949f3c9b7df37441b0d12f8fabf \
++    --hash=sha256:eee0ccc1764c998536d7575010f7245bf2152ef9853d53cc924e3f54cc0164f7 \
++    --hash=sha256:fec36efb65ec9863b34c3942ab683416806a7c12b89a58804155bfa8fb4078e9
+     # via
+     #   -r build/requirements.in
+     #   jax
+@@ -892,7 +971,15 @@ numpy==2.1.3 ; python_full_version < '3.14' \
+     --hash=sha256:ecc76a9ba2911d8d37ac01de72834d8849e55473457558e12995f4cd53e778e0 \
+     --hash=sha256:f55ba01150f52b1027829b50d70ef1dafd9821ea82905b63936668403c3b471e \
+     --hash=sha256:f653490b33e9c3a4c1c01d41bc2aef08f9475af51146e4a7710c450cf9761598 \
+-    --hash=sha256:fa2d1337dc61c8dc417fbccf20f6d1e139896a30721b7f1e832b2bb6ef4eb6c4
++    --hash=sha256:fa2d1337dc61c8dc417fbccf20f6d1e139896a30721b7f1e832b2bb6ef4eb6c4 \
++    --hash=sha256:3757e294921971f562393d3a185811bdd6c084e80d0ca750e92e6233d67c6a91 \
++    --hash=sha256:4e8977b172b5e800479cda5ac33abf48b8fb85e94079237940eaf4640971cd3b \
++    --hash=sha256:51b73a36307d60f3e98528bf74f2722168d44fc40bce721861835a87c9c61e42 \
++    --hash=sha256:583efdb14e86dcde75639a689fcaf29cb1d0b6c24db81e544b5fc8878af90ee6 \
++    --hash=sha256:b5b54fe779557574e7bec721badefb0d148a664e79853fdd4c7247495c6e3c10 \
++    --hash=sha256:cc1c8c9439e6bdc1edfc92e06daf6446315e246cd3f15f2f49ad3e2cc335667f \
++    --hash=sha256:d2fdbd8c781318835903f55bd643b8d301c532681081ec5ff5555fe6524cc34f \
++    --hash=sha256:d3bc264a79d7b0715e4fc7291d1c83a967b0ce4c195dd052130fa4cc8e006bec
+     # via
+     #   -r build/requirements.in
+     #   contourpy
+@@ -973,7 +1060,19 @@ numpy==2.5.2 ; python_full_version >= '3.14' \
+     --hash=sha256:eaa088384c46f519dacb93b7ec483a6d6b19a4a2085ae4f25ab9b1c43d387d1e \
+     --hash=sha256:eaca7ff36f0f52e2111ec71f169d8fd3e889e7ddc0d2592e0d703fd8d3ce8fac \
+     --hash=sha256:f06571a052127dc1b4e8b83029b4d1b20daa2b64a31cdd181fc6bc774e9000eb \
+-    --hash=sha256:fd0d703772bba096843785bd38371e31bb4a0c1151497ad5739d182114a73f7f
++    --hash=sha256:fd0d703772bba096843785bd38371e31bb4a0c1151497ad5739d182114a73f7f \
++    --hash=sha256:1080bb37ce43a2545b4285c7508e3fc76b9100e0e25ad63967b393f4d271a0a6 \
++    --hash=sha256:3d571548e6f4dd921edfa00f02aaf68ebe0a7c4fdaeabf8b2394f7fdab048f2e \
++    --hash=sha256:5b031dedc2d639d20580e971ae72628a4d66f533a8c4fe112ca48d4f82e03e53 \
++    --hash=sha256:87bfde9c12d36202f7ed5bba79457eb67e3af89e7378a0d4f3b030538175f937 \
++    --hash=sha256:9bd995008e6ef126eb67a5e83bd77e3cd51b1e6ad71c8e3fc1025925fa564cd3 \
++    --hash=sha256:add68104c3df3466153a130de5ec1b0672188d81e639340a4bbd4d34cfc5fd7d \
++    --hash=sha256:b64a6639928bd6b7b8d433579438887c1129799a728dfec56f9e59f5af78b46d \
++    --hash=sha256:c19a4eccd1a6c7e5f95e13b738b0e5c2b074737886d8e8c7a5a6d875b69ac374 \
++    --hash=sha256:c3c03ae67890039aac59568f28dbcc64756c343eaa8f05756547c2b1c3ee11f8 \
++    --hash=sha256:cf9a496e1fa4906aa6738ab14da4222f057533950ceb5cb47f193eec166dceea \
++    --hash=sha256:e8e35e8610bb5d5e4281ac8b6276a1ac9aeac6fe8580a803e83e8bb589aba59c \
++    --hash=sha256:ebb502523adb6d77e1cfdd9fd9e6f2f39acb8dab25768c7de653a4045aec43ee
+     # via
+     #   -r build/requirements.in
+     #   contourpy
+@@ -1261,7 +1360,15 @@ optree==0.19.1 ; python_full_version < '3.14' \
+     --hash=sha256:f5d8ccf4f38327efef9e17b399a7d911482cb73f022815cf7f649aea5cef5e8f \
+     --hash=sha256:f61a01ed9991193ed6f3db8e956ede05218190a32ca2ddfb71cfc40c8daba1d5 \
+     --hash=sha256:f658fa46305b2bdccdc5bb2cb07818aeaef88a1085499deda5be48a0a58d2971 \
+-    --hash=sha256:fff5fd89a9b333d91a05a7ca2e66c8e6632d0bdbc94c1725a341b77001f09511
++    --hash=sha256:fff5fd89a9b333d91a05a7ca2e66c8e6632d0bdbc94c1725a341b77001f09511 \
++    --hash=sha256:0807e55bad91ccb352efb0c92ad0c6928f7522c4e98ad19db4871c95352bf9a7 \
++    --hash=sha256:0b21daaf826f6ee2b4f02c8a6eed749f51bbd4c1598911e9ce2ccdda9739656f \
++    --hash=sha256:13387ea29d3ffa81413a9178970ffe1464de7bfbe099bc2e1cfb7c8a3cd1a80e \
++    --hash=sha256:229ed5cfedf6e9c3d3403b20c4be072dcca387647081e6b329898263f1997520 \
++    --hash=sha256:36e3a3fcbc22b63ad1efe488bb9e7cf61e01ec7e554b27d705dc41c5509f6736 \
++    --hash=sha256:7b24d2bc9cd3e6bddac683bbaab63f4dcd4ff6e329b6fd7bf7c2b0d636c8e902 \
++    --hash=sha256:b014ac87796232b90c9e706ce90bfe40bfb810e38a15048862c050a6e1e3102d \
++    --hash=sha256:b44cb6b402f43e0d55616a5c3c096c2c2d63c8d881748ba3aa592ef1df77646c
+     # via keras
+ optype[numpy]==0.18.0 \
+     --hash=sha256:91822ed8516e7a4f225ba53d30f291776c35f31553fb952d7cda98286679c5a6 \
+@@ -1365,7 +1472,20 @@ pillow==12.3.0 \
+     --hash=sha256:fbd139c8447d25dd750ab79ee274cc5e1fe80fc56340ab10b18a195e1b6eca3e \
+     --hash=sha256:fdafc9cce40277e0f7a0feabce0ee50dd2fa1800f3b38015e51296b5e814048d \
+     --hash=sha256:fe3cca2e4e8a592be0f269a1ca4835c25199d9f3ce815c8491048f785b0a0198 \
+-    --hash=sha256:ffd0c5368496f41b0944be820fcb7a838aa6e623d250b01acf2643939c3f99d7
++    --hash=sha256:ffd0c5368496f41b0944be820fcb7a838aa6e623d250b01acf2643939c3f99d7 \
++    --hash=sha256:1721f9b9b1e51c140452e0126a09e75850594916b9275d6e687a46552cb453d6 \
++    --hash=sha256:2aa8ab7815c6db52d50c9477942118cfbb52a644dc48121e091b8bb0cd2defd6 \
++    --hash=sha256:5402cbd5ec50ee17733dcbfcecd6c2fb8846433d272f6b47e8d4aba124b1a71d \
++    --hash=sha256:55ce25c8b65629d66bb3c30387af30f94915de0211f8bf46bc3614ac4ce03481 \
++    --hash=sha256:61c6f689ce0c3aa0114bdf910bc19cf7de898802b88c6292a8e1d7389a01dd3b \
++    --hash=sha256:6f53056a46945a6fc3b1296ee67ef7fd36c26922d8f72e5ea9d47271f3f49843 \
++    --hash=sha256:8c09d57abf76db7e070483f6b98e9b042436e06daa838cf226ef6e9f9c9835e7 \
++    --hash=sha256:9ff0479b49744dbb60b22ec6009ff8a2c0ecb3b41937b0ae9884d213424d95d2 \
++    --hash=sha256:bc78ee91032ab84071c9a793770a1858b388d68cec6bbd309aeb6ef0b9e5be81 \
++    --hash=sha256:bf61f5e3443ea4a805ef6fc4414a403d34a7e9f29681c1c70ba523f6da90d71d \
++    --hash=sha256:ecb073e187ea6e7fb1977290203a88159054676e8abdc0b627eca875edf18b10 \
++    --hash=sha256:f07ee0f7639b1a7146a9bcbe55f29a12bc535ded927a663790bb0cc1a5095de2 \
++    --hash=sha256:f1521472422fb98dc7b57131efa24238310433532e444b73518dd29e630a67be
+     # via
+     #   -r build/test-requirements.txt
+     #   matplotlib
+@@ -1408,7 +1528,11 @@ psutil==7.2.2 \
+     --hash=sha256:eb7e81434c8d223ec4a219b5fc1c47d0417b12be7ea866e24fb5ad6e84b3d988 \
+     --hash=sha256:ed0cace939114f62738d808fdcecd4c869222507e266e574799e9c0faa17d486 \
+     --hash=sha256:eed63d3b4d62449571547b60578c5b2c4bcccc5387148db46e0c2313dad0ee00 \
+-    --hash=sha256:fd04ef36b4a6d599bbdb225dd1d3f51e00105f6d48a28f006da7f9822f2606d8
++    --hash=sha256:fd04ef36b4a6d599bbdb225dd1d3f51e00105f6d48a28f006da7f9822f2606d8 \
++    --hash=sha256:5379b840227d891cb16c8651f6a58568dac588e006ccdbd5e6a92a4641eb7d7d \
++    --hash=sha256:7af64210a64018b2925c3a9762f428b956fe81d8b07f85586305c472810a2e14 \
++    --hash=sha256:b61f35d9eb345120edc0d266e53ab939eeaa5a91d4dd6317891ed6e49176c698 \
++    --hash=sha256:c9bc4e8d36f4242c41349a6c44be9b26c3dbb0cb2fe9c879f8306fc2c3f014f9
+     # via portpicker
+ pyelftools==0.33 \
+     --hash=sha256:660d82dcbeb8e83d1702bd97f223f761625da06111c0cc988eac6b8ab0c1b61f \
+@@ -1493,7 +1617,15 @@ scipy==1.18.0 \
+     --hash=sha256:d88363fd9d8fbd3511bd273f1a49efb2a540773ddf92a91d57498ce7dd7f3e76 \
+     --hash=sha256:e40baea28ae7f5475c779741e2d90b1247c78531207b49c7030e698ff81cee3f \
+     --hash=sha256:f2a6af57bd9e4a75d70e4117e78a1bbee84f79ae3fbb6d0111005d6ebcc4cb8d \
+-    --hash=sha256:f351e0dd702687d12a402b867a1b4146a256923e1c38317cbc472f6372b94707
++    --hash=sha256:f351e0dd702687d12a402b867a1b4146a256923e1c38317cbc472f6372b94707 \
++    --hash=sha256:3bcb2ff8e6aa90da7285007631c0b709bce0e3915fff8202c97a1967c1ee9c1e \
++    --hash=sha256:5516242575f28c6a68e37f6245bdbe0863191296ee3226c0634ada8c25e76827 \
++    --hash=sha256:679decec316604d57b93aa390d380b185ed623878984f94353f7a9da4e503a75 \
++    --hash=sha256:7fba16fdc3a9316b8ca9b12724d2486b80e8396a7c062c41dbab260f09406d80 \
++    --hash=sha256:93e57f33b1e7f070a1d198935eb6dc3b3fc5fe914b4474fd777ed456fe636b14 \
++    --hash=sha256:9664be9b684657c9d6d52192fe9fd628dbd2d55c989727a3a97b1534d292ca9a \
++    --hash=sha256:c50e6b3263a275622e9c6bf95f449110abdf93fb3f2e3e941cac0626d2071c57 \
++    --hash=sha256:d5949e73b9c3664e28bf38214442ceb6f6fc243a4b956a417412e64bfbb412e6
+     # via
+     #   -r build/requirements.in
+     #   jax
+@@ -1782,5 +1914,19 @@ zstandard==0.25.0 ; python_full_version < '3.14' \
+     --hash=sha256:f604efd28f239cc21b3adb53eb061e2a205dc164be408e553b41ba2ffe0ca15c \
+     --hash=sha256:f67e8f1a324a900e75b5e28ffb152bcac9fbed1cc7b43f99cd90f395c4375344 \
+     --hash=sha256:fd7a5004eb1980d3cefe26b2685bcb0b17989901a70a1040d1ac86f1d898c551 \
+-    --hash=sha256:ffef5a74088f1e09947aecf91011136665152e0b4b359c42be3373897fb39b01
++    --hash=sha256:ffef5a74088f1e09947aecf91011136665152e0b4b359c42be3373897fb39b01 \
++    --hash=sha256:3ac488a9ed5149fe5a5738c36d7f221b2ced34232720b166c65e0895bf1d90aa \
++    --hash=sha256:3cae14854531addc74c5515db65877cd04c991d263a3f3d5ad234f00cea7b7fc \
++    --hash=sha256:4ff326a3696ab6d1af6d066535b7bf0e1651f13b39b372c0bb4855bd8de12df8 \
++    --hash=sha256:66ef4146d867b262e36f96e434081351c07c9a55f965cc341064f7c24216a488 \
++    --hash=sha256:6836509d63ddf59f04136634c1edd5befca26985c6058b080512bc0f94086ebd \
++    --hash=sha256:9236e1ffe5f90e18fc50609b79935786c8987cf7f759d9828eac2f58d0ebd832 \
++    --hash=sha256:abc2d5e95337f760014b1c5324e1174c1fb0db475637a56b8c5c6569844f3c9f \
++    --hash=sha256:afc157ba3bca4106f9ecc465d1ba7d7feef5cbad8ca37a640682fea0aa1a0c49 \
++    --hash=sha256:be3c671594e380f2f3c917e327b4504f879cd645550c5144d9ca0ca32f71ca82 \
++    --hash=sha256:efdbe44abb07d93e0fa5309713c7c6dc9f160fef676043f81c390f88bffd76c4 \
++    --hash=sha256:f3083f2893fb2e7c8d803b435e69f431bc43aa9d42d0664b0cce0fca958a8ebb \
++    --hash=sha256:f3922ef37b63d1b09130beb86e2205705caee0e5396e5dc0dafc6f9ea315ac7c \
++    --hash=sha256:f5f62ea15bb4b9aab7c0416b92020013d235f13afd1002ab9de76fd20d22f451 \
++    --hash=sha256:f9601e764bc1ccde787e108d07abdf5e7b7d00a9d7a87b15b6dfedd2225bb5fa
+     # via -r build/requirements.in
+diff --git a/build/requirements_lock_3_14.txt b/build/requirements_lock_3_14.txt
+index 1278e85..caa79c5 100644
+--- a/build/requirements_lock_3_14.txt
++++ b/build/requirements_lock_3_14.txt
+@@ -95,7 +95,17 @@ contourpy==1.3.3 ; python_full_version < '3.15' \
+     --hash=sha256:fd6ec6be509c787f1caf6b247f0b1ca598bef13f4ddeaa126b7658215529ba0f \
+     --hash=sha256:fd907ae12cd483cd83e414b12941c632a969171bf90fc937d0c9f268a31cafff \
+     --hash=sha256:fd914713266421b7536de2bfa8181aa8c699432b6763a0ea64195ebe28bff6a9 \
+-    --hash=sha256:fde6c716d51c04b1c25d0b90364d0be954624a0ee9d60e23e850e8d48353d07a
++    --hash=sha256:fde6c716d51c04b1c25d0b90364d0be954624a0ee9d60e23e850e8d48353d07a \
++    --hash=sha256:03391acbd933a19ee3fd84427551729dc38557ba8d2c8a92a85afb9b0c93257a \
++    --hash=sha256:0aed334afac805ddab59f3f52331c85fb9fa2aa79ce3657d7553552f95eb0749 \
++    --hash=sha256:18240edde4e71498ea65cea18b66cd0e01bc85238ac7ced7d9fc8a8fff628dc9 \
++    --hash=sha256:2ff8421460b049ea5badea8bbb65b85b06f06bc64b8abe1057085b1a346142f4 \
++    --hash=sha256:338cfb4205aac3df12a94d0ea5afa3706c4137be58d7b4d202e1a99da0e85f6d \
++    --hash=sha256:3999baa83dc1cf90564ad292e0d0c85cad38c0d503d9249fb7acbdde04c966f0 \
++    --hash=sha256:6a077ea1c2b980caeb6cd3f6a7eb74d0fde1607263caa72de69f60dd25c76f39 \
++    --hash=sha256:6c25d0467777669adae474f46ec807293db6d2c9ef24342130c1d60b2dfacd30 \
++    --hash=sha256:8ed452af765137699fd9ffba41a45590bfcf8b99058345f56d073382fc65095e \
++    --hash=sha256:9d6ace31af63fc516eb5b11ba4a6cf3e3d28be043bd448e1cd09456a30d3f0d7
+     # via matplotlib
+ cycler==0.12.1 ; python_full_version < '3.15' \
+     --hash=sha256:85cef7cff222d8644161529808465972e51340599459b8ac3ccbac5a854e0d30 \
+@@ -237,7 +247,21 @@ hypothesis==6.165.7 \
+     --hash=sha256:f3760432b5a208581b387afebad424270f87cebb610fa6cc9de56a78a20603bb \
+     --hash=sha256:f3b926e12d2314ac225c7ad04d4dfab6ae6b62a4c0a41566cbce4d20c152eb6a \
+     --hash=sha256:f7aa3e09e5976d2a4b0c7fa295debe4f4ccb221ba93f09d58a755c1aec863d7e \
+-    --hash=sha256:fe32ce174c50ceb034ba9ed02cea889bc5d8d8d4fbb31aea65b5ff3cebcee72a
++    --hash=sha256:fe32ce174c50ceb034ba9ed02cea889bc5d8d8d4fbb31aea65b5ff3cebcee72a \
++    --hash=sha256:02578cfc8842bb7244e4bdeed57f93b689cbb7ef3cca8828b93b025d461f971f \
++    --hash=sha256:0942f375ccd0b3c8e136909be955ace027d59510e4fc74dda202fbf6c7c427ac \
++    --hash=sha256:2217e0f8e6e207c66b2b724f2b5528184fbdac97a3620ab7070f10dd1495de20 \
++    --hash=sha256:36b60298d2fafdbb5401fd140ca5dcd821226e50c9ab1345f83262a3448378ed \
++    --hash=sha256:42a987a232371bb9aed1d8584e803bf2da8e2859cf62db215436b9b019dfe590 \
++    --hash=sha256:55b57af85a1a9366eba61ebba2eb78cedd1c92d5837adf0011f4fbec08a531cf \
++    --hash=sha256:7cad842803bd9c06c82e4aacf761dfda6887e08a318dcd42758dc27d35798523 \
++    --hash=sha256:86fd0f6a40cd7fd86cdb91b38cb434b0cce076b8d53415384bdfef5bd5348b83 \
++    --hash=sha256:89fa1c92a5014e70638e7a36f44655c3955f06cdeeecee783cc89ebdb848e57e \
++    --hash=sha256:94ed4d681129470084f07dad40d10657179f8e869d40fa8862da582da029d9a3 \
++    --hash=sha256:b6b06f2a77f81fbb78e190e073079604d65a4300e02e79342ba01c61e80f5334 \
++    --hash=sha256:de60c1f8d40721fb77c8a48c7223db3755e12ce1b8707d55fb0d9b8861729ce4 \
++    --hash=sha256:f5ccf80eb8eecc4511445406425455fae4f49c50d489e8b56392db1beb89b554 \
++    --hash=sha256:f9927ed1943d24e98dbed42e19d69145d5a819b670cd402bdaa15ad258988344
+     # via -r build/test-requirements.txt
+ iniconfig==2.3.0 \
+     --hash=sha256:c76315c77db068650d49c5b56314774a7804df16fee4402c1f19d6d15d8c4730 \
+@@ -415,7 +439,19 @@ kiwisolver==1.5.0 ; python_full_version < '3.15' \
+     --hash=sha256:fc20894c3d21194d8041a28b65622d5b86db786da6e3cfe73f0c762951a61167 \
+     --hash=sha256:fc4d3f1fb9ca0ae9f97b095963bc6326f1dbfd3779d6679a1e016b9baaa153d3 \
+     --hash=sha256:fd40bb9cd0891c4c3cb1ddf83f8bbfa15731a248fdc8162669405451e2724b09 \
+-    --hash=sha256:ff710414307fefa903e0d9bdf300972f892c23477829f49504e59834f4195398
++    --hash=sha256:ff710414307fefa903e0d9bdf300972f892c23477829f49504e59834f4195398 \
++    --hash=sha256:14e0d44481551f561aa19e1e646c98e0b7580abc3d64e4c3d720f5917434332c \
++    --hash=sha256:21ffe6767dd5e5a40363102dd036de820236415f74905697cd3b7b131c32cbba \
++    --hash=sha256:2340df916788016c891356ac163ac6d58218c74473b8b53402cf2e15d01306c4 \
++    --hash=sha256:26607b8c782c9662e37911a32227106659dded403de28fcb51d28a42aec48cb2 \
++    --hash=sha256:47b4ecc19f26ab2f710ac8b2e4e2dc70ff998cc57fd981ba64642a65b6533782 \
++    --hash=sha256:50080e013e038156253273642e1b937026d2193172df0aa2aea1cec423abd655 \
++    --hash=sha256:5e2a5e367e63b42cb964b7f0772e175a858ba88707985c19d46a75b52e691c27 \
++    --hash=sha256:ca34c1bf354788b9f43f7eb5d52c291e0a1189d8d111da977b7715d1eea63f6b \
++    --hash=sha256:e0b808fde3c4ea4d7a6f10fd11a942efa29e0d67705ce888f63bffb7b90c8fcb \
++    --hash=sha256:e3b2a848d7233af2011232926b4ff66a8e175f42821117e5f081c52f26680a21 \
++    --hash=sha256:f20d5a5f16c4eba8adde96cc1ca3489b872c4a87af30f1f4de5f2ed32ed4fc3c \
++    --hash=sha256:ff1e24985453d7076f54db5076d3414709b6a71f510a4f73d6fe3f1511e0e0e1
+     # via matplotlib
+ libtpu==0.0.46 ; platform_machine == 'x86_64' and sys_platform == 'linux' \
+     --hash=sha256:194872987833569e68c2d7cac134cedd0832f440c470474ccbfe301a7fd23212 \
+@@ -476,7 +512,17 @@ matplotlib==3.11.1 ; python_full_version < '3.15' \
+     --hash=sha256:dadfe80797174e2984aae3be0b77594a3c72d2c0a40fbd4a0de48d2728caf3ae \
+     --hash=sha256:e15ef41507f3d525f46154ac9e3ae785dacde9f20e593a25de8986267892ef74 \
+     --hash=sha256:e4b9ac2f1f607ecda2af90a5232beee2af7582fce1cc30c4b6a1b012dc21ee99 \
+-    --hash=sha256:f2912f647f3fbe1ccf085f91e213936f9101bead81a5e670565b1f1b3712f4fb
++    --hash=sha256:f2912f647f3fbe1ccf085f91e213936f9101bead81a5e670565b1f1b3712f4fb \
++    --hash=sha256:104d4339e822e3f236ff970d6a80ac820eaba7aed50da4aa0b9a390e09300dcf \
++    --hash=sha256:14998d9e1604f38ec9031ce7e371e94c8beacb5f66d1cf2f466979202998ddf9 \
++    --hash=sha256:2572e3a9370bd3f36d9e7b213ad2e062631f0cc361a11b2ae929ee245e398f2a \
++    --hash=sha256:346f918e1f0c3426ad8737827ea2059d5d1ffd54b2abfeea110f2ea7a9d50db0 \
++    --hash=sha256:574c81d1f0a0ad8af548aed364af46eb5e7d98f9170fe79429319094fcfea256 \
++    --hash=sha256:896447c8e7902984929dae1abc8bcb7e84652512e68159aaf6721520ef4e5dfb \
++    --hash=sha256:8daa367586801226a4da0330bfee39ad7cfbbf8756ecb62d4a58812e80716d0c \
++    --hash=sha256:b8da7a1b658ca2ef747d32f88de77d47369b5e84b88758cf9cbf504c2daefdd6 \
++    --hash=sha256:bbf0aacdb783076a6b4481bfc0c37c7f9f0d1b74dfe33707db5448b13e6d9317 \
++    --hash=sha256:bd16b580e17496bcd2b429154725a1e66697302f35e5bca3d8b75fdc730842a1
+     # via -r build/test-requirements.txt
+ mdurl==0.1.2 \
+     --hash=sha256:84008a41e51615a49fc9966191ff91509e3c40b939176e643fd50a5c2196b8f8 \
+@@ -522,7 +568,19 @@ ml-dtypes==0.6.0 \
+     --hash=sha256:f4adb4af61516510d786cf8c01851a66f6d3ddfa79e1144deaa5b40d8507231e \
+     --hash=sha256:f4f59f83c82ab480e924b988e7b1b4eb4de836dfcf5390c6f59148d1a00e1d02 \
+     --hash=sha256:f6cb525101b6b903779188c1e9e9490c343b455ab822883e02cf01e5547338d2 \
+-    --hash=sha256:fb87f46b4f7ad7b5d3ad8f4b452b024bd4229d44c8ff934798c1fe656210387a
++    --hash=sha256:fb87f46b4f7ad7b5d3ad8f4b452b024bd4229d44c8ff934798c1fe656210387a \
++    --hash=sha256:0776e2df6808725925904c40389984de6a6dae24dedee121a13335f185a75617 \
++    --hash=sha256:2af90cd3b755326436144c444a98569b03ec44406f03e3142dcba4d5c80dd71b \
++    --hash=sha256:2da1f41a82d1077584fe65f251487329979f6e55cb7d6d85255a28c3d2bee198 \
++    --hash=sha256:6795e4d30825e971d42c0ff3989272b6c7699323f17f4b5d825f25e65b70a64d \
++    --hash=sha256:732f78b2329851013d05b23dbad5529c88a5e0f272d7eb2d892ff776f26f0c5a \
++    --hash=sha256:83027791d2963ae91bd4bf4bf22784fa45a84210e240559600b79ccf2b72bc73 \
++    --hash=sha256:87f12ad8bf564f7a869f9ef849b7ec00ad529ee803550ce023a90e2996704194 \
++    --hash=sha256:99ba875efb00eea51be26420c76112baa067525e8abeb147bbc00160a29ce1c1 \
++    --hash=sha256:9a403198dad925e5d1b358a451fe8c6a60b54ee408255774ff4285bbb16a962b \
++    --hash=sha256:c54c008acf9015473031534930c49d4f57b0c949f3c9b7df37441b0d12f8fabf \
++    --hash=sha256:eee0ccc1764c998536d7575010f7245bf2152ef9853d53cc924e3f54cc0164f7 \
++    --hash=sha256:fec36efb65ec9863b34c3942ab683416806a7c12b89a58804155bfa8fb4078e9
+     # via
+     #   -r build/requirements.in
+     #   jax
+@@ -598,7 +656,19 @@ numpy==2.5.2 \
+     --hash=sha256:eaa088384c46f519dacb93b7ec483a6d6b19a4a2085ae4f25ab9b1c43d387d1e \
+     --hash=sha256:eaca7ff36f0f52e2111ec71f169d8fd3e889e7ddc0d2592e0d703fd8d3ce8fac \
+     --hash=sha256:f06571a052127dc1b4e8b83029b4d1b20daa2b64a31cdd181fc6bc774e9000eb \
+-    --hash=sha256:fd0d703772bba096843785bd38371e31bb4a0c1151497ad5739d182114a73f7f
++    --hash=sha256:fd0d703772bba096843785bd38371e31bb4a0c1151497ad5739d182114a73f7f \
++    --hash=sha256:1080bb37ce43a2545b4285c7508e3fc76b9100e0e25ad63967b393f4d271a0a6 \
++    --hash=sha256:3d571548e6f4dd921edfa00f02aaf68ebe0a7c4fdaeabf8b2394f7fdab048f2e \
++    --hash=sha256:5b031dedc2d639d20580e971ae72628a4d66f533a8c4fe112ca48d4f82e03e53 \
++    --hash=sha256:87bfde9c12d36202f7ed5bba79457eb67e3af89e7378a0d4f3b030538175f937 \
++    --hash=sha256:9bd995008e6ef126eb67a5e83bd77e3cd51b1e6ad71c8e3fc1025925fa564cd3 \
++    --hash=sha256:add68104c3df3466153a130de5ec1b0672188d81e639340a4bbd4d34cfc5fd7d \
++    --hash=sha256:b64a6639928bd6b7b8d433579438887c1129799a728dfec56f9e59f5af78b46d \
++    --hash=sha256:c19a4eccd1a6c7e5f95e13b738b0e5c2b074737886d8e8c7a5a6d875b69ac374 \
++    --hash=sha256:c3c03ae67890039aac59568f28dbcc64756c343eaa8f05756547c2b1c3ee11f8 \
++    --hash=sha256:cf9a496e1fa4906aa6738ab14da4222f057533950ceb5cb47f193eec166dceea \
++    --hash=sha256:e8e35e8610bb5d5e4281ac8b6276a1ac9aeac6fe8580a803e83e8bb589aba59c \
++    --hash=sha256:ebb502523adb6d77e1cfdd9fd9e6f2f39acb8dab25768c7de653a4045aec43ee
+     # via
+     #   -r build/requirements.in
+     #   contourpy
+@@ -883,7 +953,20 @@ pillow==12.3.0 \
+     --hash=sha256:fbd139c8447d25dd750ab79ee274cc5e1fe80fc56340ab10b18a195e1b6eca3e \
+     --hash=sha256:fdafc9cce40277e0f7a0feabce0ee50dd2fa1800f3b38015e51296b5e814048d \
+     --hash=sha256:fe3cca2e4e8a592be0f269a1ca4835c25199d9f3ce815c8491048f785b0a0198 \
+-    --hash=sha256:ffd0c5368496f41b0944be820fcb7a838aa6e623d250b01acf2643939c3f99d7
++    --hash=sha256:ffd0c5368496f41b0944be820fcb7a838aa6e623d250b01acf2643939c3f99d7 \
++    --hash=sha256:1721f9b9b1e51c140452e0126a09e75850594916b9275d6e687a46552cb453d6 \
++    --hash=sha256:2aa8ab7815c6db52d50c9477942118cfbb52a644dc48121e091b8bb0cd2defd6 \
++    --hash=sha256:5402cbd5ec50ee17733dcbfcecd6c2fb8846433d272f6b47e8d4aba124b1a71d \
++    --hash=sha256:55ce25c8b65629d66bb3c30387af30f94915de0211f8bf46bc3614ac4ce03481 \
++    --hash=sha256:61c6f689ce0c3aa0114bdf910bc19cf7de898802b88c6292a8e1d7389a01dd3b \
++    --hash=sha256:6f53056a46945a6fc3b1296ee67ef7fd36c26922d8f72e5ea9d47271f3f49843 \
++    --hash=sha256:8c09d57abf76db7e070483f6b98e9b042436e06daa838cf226ef6e9f9c9835e7 \
++    --hash=sha256:9ff0479b49744dbb60b22ec6009ff8a2c0ecb3b41937b0ae9884d213424d95d2 \
++    --hash=sha256:bc78ee91032ab84071c9a793770a1858b388d68cec6bbd309aeb6ef0b9e5be81 \
++    --hash=sha256:bf61f5e3443ea4a805ef6fc4414a403d34a7e9f29681c1c70ba523f6da90d71d \
++    --hash=sha256:ecb073e187ea6e7fb1977290203a88159054676e8abdc0b627eca875edf18b10 \
++    --hash=sha256:f07ee0f7639b1a7146a9bcbe55f29a12bc535ded927a663790bb0cc1a5095de2 \
++    --hash=sha256:f1521472422fb98dc7b57131efa24238310433532e444b73518dd29e630a67be
+     # via
+     #   -r build/test-requirements.txt
+     #   matplotlib
+@@ -916,7 +999,11 @@ psutil==7.2.2 \
+     --hash=sha256:eb7e81434c8d223ec4a219b5fc1c47d0417b12be7ea866e24fb5ad6e84b3d988 \
+     --hash=sha256:ed0cace939114f62738d808fdcecd4c869222507e266e574799e9c0faa17d486 \
+     --hash=sha256:eed63d3b4d62449571547b60578c5b2c4bcccc5387148db46e0c2313dad0ee00 \
+-    --hash=sha256:fd04ef36b4a6d599bbdb225dd1d3f51e00105f6d48a28f006da7f9822f2606d8
++    --hash=sha256:fd04ef36b4a6d599bbdb225dd1d3f51e00105f6d48a28f006da7f9822f2606d8 \
++    --hash=sha256:5379b840227d891cb16c8651f6a58568dac588e006ccdbd5e6a92a4641eb7d7d \
++    --hash=sha256:7af64210a64018b2925c3a9762f428b956fe81d8b07f85586305c472810a2e14 \
++    --hash=sha256:b61f35d9eb345120edc0d266e53ab939eeaa5a91d4dd6317891ed6e49176c698 \
++    --hash=sha256:c9bc4e8d36f4242c41349a6c44be9b26c3dbb0cb2fe9c879f8306fc2c3f014f9
+     # via portpicker
+ pyelftools==0.33 \
+     --hash=sha256:660d82dcbeb8e83d1702bd97f223f761625da06111c0cc988eac6b8ab0c1b61f \
+@@ -995,7 +1082,15 @@ scipy==1.18.0 \
+     --hash=sha256:d88363fd9d8fbd3511bd273f1a49efb2a540773ddf92a91d57498ce7dd7f3e76 \
+     --hash=sha256:e40baea28ae7f5475c779741e2d90b1247c78531207b49c7030e698ff81cee3f \
+     --hash=sha256:f2a6af57bd9e4a75d70e4117e78a1bbee84f79ae3fbb6d0111005d6ebcc4cb8d \
+-    --hash=sha256:f351e0dd702687d12a402b867a1b4146a256923e1c38317cbc472f6372b94707
++    --hash=sha256:f351e0dd702687d12a402b867a1b4146a256923e1c38317cbc472f6372b94707 \
++    --hash=sha256:3bcb2ff8e6aa90da7285007631c0b709bce0e3915fff8202c97a1967c1ee9c1e \
++    --hash=sha256:5516242575f28c6a68e37f6245bdbe0863191296ee3226c0634ada8c25e76827 \
++    --hash=sha256:679decec316604d57b93aa390d380b185ed623878984f94353f7a9da4e503a75 \
++    --hash=sha256:7fba16fdc3a9316b8ca9b12724d2486b80e8396a7c062c41dbab260f09406d80 \
++    --hash=sha256:93e57f33b1e7f070a1d198935eb6dc3b3fc5fe914b4474fd777ed456fe636b14 \
++    --hash=sha256:9664be9b684657c9d6d52192fe9fd628dbd2d55c989727a3a97b1534d292ca9a \
++    --hash=sha256:c50e6b3263a275622e9c6bf95f449110abdf93fb3f2e3e941cac0626d2071c57 \
++    --hash=sha256:d5949e73b9c3664e28bf38214442ceb6f6fc243a4b956a417412e64bfbb412e6
+     # via
+     #   -r build/requirements.in
+     #   jax
+diff --git a/jaxlib/jax.bzl b/jaxlib/jax.bzl
+index 8611507..0813441 100644
+--- a/jaxlib/jax.bzl
++++ b/jaxlib/jax.bzl
+@@ -69,6 +69,7 @@ loops_visibility = []
+ 
+ PLATFORM_TAGS_DICT = {
+     ("Linux", "x86_64"): ("manylinux_2_27", "x86_64"),
++    ("Linux", "loongarch64"): ("linux", "loongarch64"),
+     ("Linux", "aarch64"): ("manylinux_2_27", "aarch64"),
+     ("Linux", "ppc64le"): ("manylinux2014", "ppc64le"),
+     ("Darwin", "x86_64"): ("macosx_11_0", "x86_64"),
+@@ -632,6 +633,7 @@ def jax_wheel(
+             Label("//jaxlib/tools:macos_arm64"): "arm64",
+             Label("//jaxlib/tools:macos_x86_64"): "x86_64",
+             Label("//jaxlib/tools:win_amd64"): "AMD64",
++            Label("//jaxlib/tools:linux_loongarch64"): "loongarch64",
+             Label("//jaxlib/tools:linux_aarch64"): "aarch64",
+             Label("//jaxlib/tools:linux_x86_64"): "x86_64",
+         }),
+diff --git a/jaxlib/tools/BUILD.bazel b/jaxlib/tools/BUILD.bazel
+index ff1c372..6b7e4ef 100644
+--- a/jaxlib/tools/BUILD.bazel
++++ b/jaxlib/tools/BUILD.bazel
+@@ -126,6 +126,14 @@ selects.config_setting_group(
+     ],
+ )
+ 
++selects.config_setting_group(
++    name = "linux_loongarch64",
++    match_all = [
++        "@platforms//cpu:loongarch64",
++        "@platforms//os:linux",
++    ],
++)
++
+ # Flags for the new wheel build rules.
+ 
+ string_flag(
+diff --git a/third_party/boringssl_loongarch64.patch b/third_party/boringssl_loongarch64.patch
+new file mode 100644
+index 0000000..a308ea0
+--- /dev/null
++++ b/third_party/boringssl_loongarch64.patch
+@@ -0,0 +1,12 @@
++diff --git a/include/openssl/target.h b/include/openssl/target.h
++--- a/include/openssl/target.h
+++++ b/include/openssl/target.h
++@@ -40,6 +40,8 @@
++ #elif defined(__MIPSEL__) && defined(__LP64__)
++ #define OPENSSL_64_BIT
++ #define OPENSSL_MIPS64
+++#elif defined(__loongarch__) && __SIZEOF_POINTER__ == 8
+++#define OPENSSL_64_BIT
++ #elif defined(__riscv) && __SIZEOF_POINTER__ == 8
++ #define OPENSSL_64_BIT
++ #define OPENSSL_RISCV64
+diff --git a/third_party/highway_loongarch64.patch b/third_party/highway_loongarch64.patch
+new file mode 100644
+index 0000000..825e626
+--- /dev/null
++++ b/third_party/highway_loongarch64.patch
+@@ -0,0 +1,14 @@
++diff --git a/BUILD b/BUILD
++--- a/BUILD
+++++ b/BUILD
++@@ -191,6 +191,10 @@
++         ],
++         "//conditions:default": [],
++     }) + select({
+++        "@platforms//cpu:loongarch64": [
+++            "hwy/ops/loongarch_lsx-inl.h",
+++            "hwy/ops/loongarch_lasx-inl.h",
+++        ],
++         "@platforms//cpu:riscv64": ["hwy/ops/rvv-inl.h"],
++         "//conditions:default": [],
++     }),
+diff --git a/third_party/loongarch64.patch b/third_party/loongarch64.patch
+new file mode 100644
+index 0000000..da9fc0e
+--- /dev/null
++++ b/third_party/loongarch64.patch
+@@ -0,0 +1,12 @@
++diff --git a/host/extension.bzl b/host/extension.bzl
++--- a/host/extension.bzl
+++++ b/host/extension.bzl
++@@ -9,6 +9,8 @@
++         return "ppc64le"
++     if arch in ["arm", "armv7l"]:
++         return "arm"
+++    if arch == "loongarch64":
+++        return arch
++     if arch in ["aarch64"]:
++         return "aarch64"
++     if arch in ["s390x", "s390"]:
+diff --git a/third_party/py/loongarch64.patch b/third_party/py/loongarch64.patch
+new file mode 100644
+index 0000000..766392f
+--- /dev/null
++++ b/third_party/py/loongarch64.patch
+@@ -0,0 +1,78 @@
++diff --git a/python/private/repo_utils.bzl b/python/private/repo_utils.bzl
++--- a/python/private/repo_utils.bzl
+++++ b/python/private/repo_utils.bzl
++@@ -507,6 +507,8 @@
++         return "s390x"
++     if arch in ["mips64el", "mips64"]:
++         return "mips64"
+++    if arch in ["loongarch64"]:
+++        return "loongarch64"
++     if arch in ["riscv64"]:
++         return "riscv64"
++     return arch
++diff --git a/python/private/pypi/pep508_env.bzl b/python/private/pypi/pep508_env.bzl
++--- a/python/private/pypi/pep508_env.bzl
+++++ b/python/private/pypi/pep508_env.bzl
++@@ -66,6 +66,7 @@
++     "@platforms//cpu:ppc32": "ppc32",
++     "@platforms//cpu:ppc64le": "ppc64le",
++     "@platforms//cpu:riscv32": "riscv32",
+++    "@platforms//cpu:loongarch64": "loongarch64",
++     "@platforms//cpu:riscv64": "riscv64",
++     "@platforms//cpu:s390x": "s390x",
++     "@platforms//cpu:wasm32": "wasm32",
++diff --git a/python/private/pypi/whl_target_platforms.bzl b/python/private/pypi/whl_target_platforms.bzl
++--- a/python/private/pypi/whl_target_platforms.bzl
+++++ b/python/private/pypi/whl_target_platforms.bzl
++@@ -30,6 +30,7 @@
++     "ppc": "ppc",
++     "ppc64": "ppc",
++     "ppc64le": "ppc64le",
+++    "loongarch64": "loongarch64",
++     "riscv64": "riscv64",
++     "s390x": "s390x",
++     "arm": "arm",
++diff --git a/python/private/pypi/pip_repository.bzl b/python/private/pypi/pip_repository.bzl
++--- a/python/private/pypi/pip_repository.bzl
+++++ b/python/private/pypi/pip_repository.bzl
++@@ -101,6 +101,7 @@
++         "linux_aarch64",
++         "linux_arm",
++         "linux_ppc",
+++        "linux_loongarch64",
++         "linux_riscv64",
++         "linux_s390x",
++         "linux_x86_64",
++diff --git a/python/versions.bzl b/python/versions.bzl
++--- a/python/versions.bzl
+++++ b/python/versions.bzl
++@@ -83,6 +83,17 @@
++             ],
++             os_name = LINUX_NAME,
++             arch = "aarch64",
+++        ),
+++        "loongarch64-unknown-linux-gnu": platform_info(
+++            compatible_with = [
+++                "@platforms//os:linux",
+++                "@platforms//cpu:loongarch64",
+++            ],
+++            target_settings = [
+++                is_libc_glibc,
+++            ],
+++            os_name = LINUX_NAME,
+++            arch = "loongarch64",
++         ),
++         "arm64e-apple-darwin": platform_info(
++             compatible_with = [
++diff --git a/python/private/pypi/extension.bzl b/python/private/pypi/extension.bzl
++--- a/python/private/pypi/extension.bzl
+++++ b/python/private/pypi/extension.bzl
++@@ -75,7 +75,7 @@
++     platforms = {}
++ 
++     # Linux platforms
++-    for cpu in ["x86_64", "aarch64"]:
+++    for cpu in ["x86_64", "aarch64", "loongarch64"]:
++         for freethreaded in ["", "_freethreaded"]:
++             platform_name = "linux_{}{}".format(cpu, freethreaded)
++             platforms[platform_name] = {
+diff --git a/third_party/rules_go_loongarch64.patch b/third_party/rules_go_loongarch64.patch
+new file mode 100644
+index 0000000..b9f7b76
+--- /dev/null
++++ b/third_party/rules_go_loongarch64.patch
+@@ -0,0 +1,39 @@
++diff --git a/go/private/platforms.bzl b/go/private/platforms.bzl
++--- a/go/private/platforms.bzl
+++++ b/go/private/platforms.bzl
++@@ -34,6 +34,7 @@
++     "ppc64": "@platforms//cpu:ppc",
++     "ppc64le": "@platforms//cpu:ppc64le",
++     "s390x": "@platforms//cpu:s390x",
+++    "loong64": "@platforms//cpu:loongarch64",
++     "riscv64": "@platforms//cpu:riscv64",
++ }
++ 
++@@ -66,6 +67,7 @@
++     ("linux", "mipsle"),
++     ("linux", "ppc64"),
++     ("linux", "ppc64le"),
+++    ("linux", "loong64"),
++     ("linux", "riscv64"),
++     ("linux", "s390x"),
++     ("nacl", "386"),
++@@ -134,6 +136,7 @@
++     ("linux", "mips64le"): None,
++     ("linux", "mipsle"): None,
++     ("linux", "ppc64le"): None,
+++    ("linux", "loong64"): None,
++     ("linux", "riscv64"): None,
++     ("linux", "s390x"): None,
++     ("linux", "sparc64"): None,
++diff --git a/go/private/sdk.bzl b/go/private/sdk.bzl
++--- a/go/private/sdk.bzl
+++++ b/go/private/sdk.bzl
++@@ -474,6 +474,8 @@
++         goarch = "arm64"
++     elif goarch == "x86_64":
++         goarch = "amd64"
+++    elif goarch == "loongarch64":
+++        goarch = "loong64"
++ 
++     return goos, goarch
++ 
+diff --git a/third_party/xla/loongarch64.patch b/third_party/xla/loongarch64.patch
+new file mode 100644
+index 0000000..f93e71f
+--- /dev/null
++++ b/third_party/xla/loongarch64.patch
+@@ -0,0 +1,649 @@
++diff --git a/third_party/llvm/setup.bzl b/third_party/llvm/setup.bzl
++--- a/third_party/llvm/setup.bzl
+++++ b/third_party/llvm/setup.bzl
++@@ -22,6 +22,7 @@
++     "AArch64",
++     "AMDGPU",
++     "ARM",
+++    "LoongArch",
++     "NVPTX",
++     "PowerPC",
++     "RISCV",
++diff --git a/third_party/gpus/crosstool/BUILD.rocm.tpl b/third_party/gpus/crosstool/BUILD.rocm.tpl
++--- a/third_party/gpus/crosstool/BUILD.rocm.tpl
+++++ b/third_party/gpus/crosstool/BUILD.rocm.tpl
++@@ -35,6 +35,7 @@
++         "local|compiler": ":cc-compiler-local",
++         "arm": ":cc-compiler-local",
++         "aarch64": ":cc-compiler-local",
+++        "loongarch64": ":cc-compiler-local",
++         "k8": ":cc-compiler-local",
++         "piii": ":cc-compiler-local",
++         "ppc": ":cc-compiler-local",
++diff --git a/xla/tsl/BUILD b/xla/tsl/BUILD
++--- a/xla/tsl/BUILD
+++++ b/xla/tsl/BUILD
++@@ -309,6 +309,17 @@
++         ],
++     visibility = ["//visibility:public"],
++ )
+++
+++config_setting(
+++    name = "linux_loongarch64",
+++    constraint_values =
+++        [
+++            "@platforms//cpu:loongarch64",
+++            "@platforms//os:linux",
+++        ],
+++    visibility = ["//visibility:public"],
+++)
+++
++ 
++ config_setting(
++     name = "linux_riscv64",
++diff --git a/xla/tsl/framework/contraction/BUILD b/xla/tsl/framework/contraction/BUILD
++--- a/xla/tsl/framework/contraction/BUILD
+++++ b/xla/tsl/framework/contraction/BUILD
++@@ -129,6 +129,7 @@
++         "//xla/tsl:fuchsia_x86_64": [],
++         "//xla/tsl:ios": [],
++         "//xla/tsl:linux_ppc64le": [],
+++        "//xla/tsl:linux_loongarch64": [],
++         "//xla/tsl:linux_riscv64": [],
++         "//xla/tsl:linux_s390x": [],
++         "//xla/tsl:macos_arm64": [],
++@@ -149,6 +150,7 @@
++         "//xla/tsl:fuchsia_x86_64": [],
++         "//xla/tsl:ios": [],
++         "//xla/tsl:linux_ppc64le": [],
+++        "//xla/tsl:linux_loongarch64": [],
++         "//xla/tsl:linux_riscv64": [],
++         "//xla/tsl:linux_s390x": [],
++         "//xla/tsl:macos_arm64": [],
++diff --git a/xla/backends/cpu/codegen/builtin_fp16.h b/xla/backends/cpu/codegen/builtin_fp16.h
++--- a/xla/backends/cpu/codegen/builtin_fp16.h
+++++ b/xla/backends/cpu/codegen/builtin_fp16.h
++@@ -15,6 +15,8 @@
++ 
++ #ifndef XLA_BACKENDS_CPU_CODEGEN_BUILTIN_FP16_H_
++ #define XLA_BACKENDS_CPU_CODEGEN_BUILTIN_FP16_H_
+++
+++#include <cstdint>
++ 
++ // _Float16 always gets us the correct ABI type, so use that if available.
++ // AArch64 GCC defines __FLT16_MANT_DIG__ even when _Float16 is not available.
++diff --git a/xla/codegen/intrinsic/cpp/vector_ops.h b/xla/codegen/intrinsic/cpp/vector_ops.h
++--- a/xla/codegen/intrinsic/cpp/vector_ops.h
+++++ b/xla/codegen/intrinsic/cpp/vector_ops.h
++@@ -28,8 +28,10 @@
++ namespace xla {
++ namespace codegen {
++ // Half precision (float16)
+++#if defined(__FLT16_MANT_DIG__)
++ typedef _Float16 Vec8h __attribute__((vector_size(16)));
++ typedef _Float16 Vec16h __attribute__((vector_size(32)));
+++#endif
++ 
++ // Single precision (float32)
++ typedef float Vec4f __attribute__((vector_size(16)));
++@@ -94,6 +96,7 @@
++ template <typename VecType>
++ struct ArrayMap;
++ 
+++#if defined(__FLT16_MANT_DIG__)
++ template <>
++ struct ArrayMap<Vec8h> {
++   using type = Eigen::Array<Eigen::half, 8, 1>;
++@@ -102,6 +105,7 @@
++ struct ArrayMap<Vec16h> {
++   using type = Eigen::Array<Eigen::half, 16, 1>;
++ };
+++#endif
++ 
++ template <>
++ struct ArrayMap<Vec4f> {
++diff --git a/third_party/hwloc/hwloc.BUILD b/third_party/hwloc/hwloc.BUILD
++--- a/third_party/hwloc/hwloc.BUILD
+++++ b/third_party/hwloc/hwloc.BUILD
++@@ -67,6 +67,7 @@
++     substitutions = select({
++         "@xla//xla/tsl:linux_x86_64": _INCLUDE_HWLOC_AUTOIGEN_CONFIG_H_LINUX_SUBS,
++         "@xla//xla/tsl:linux_aarch64": _INCLUDE_HWLOC_AUTOIGEN_CONFIG_H_LINUX_SUBS,
+++        "@xla//xla/tsl:linux_loongarch64": _INCLUDE_HWLOC_AUTOIGEN_CONFIG_H_LINUX_SUBS,
++         "//conditions:default": _INCLUDE_HWLOC_AUTOIGEN_CONFIG_H_COMMON_SUBS,
++     }),
++     template = "include/hwloc/autogen/config.h.in",
++@@ -284,6 +285,10 @@
++             "hwloc/topology-linux.c",
++             "include/hwloc/linux.h",
++         ],
+++        "@xla//xla/tsl:linux_loongarch64": [
+++            "hwloc/topology-linux.c",
+++            "include/hwloc/linux.h",
+++        ],
++         "@xla//xla/tsl:linux_ppc64le": [
++             "hwloc/topology-linux.c",
++             "include/hwloc/linux.h",
++diff --git a/xla/tsl/framework/convolution/BUILD b/xla/tsl/framework/convolution/BUILD
++--- a/xla/tsl/framework/convolution/BUILD
+++++ b/xla/tsl/framework/convolution/BUILD
++@@ -59,7 +59,10 @@
++         "eigen_spatial_convolutions.h",
++     ],
++     compatible_with = get_compatible_with_portable(),
++-    defines = ["EIGEN_NEON_GEBP_NR=4"],
+++    defines = [
+++        "EIGEN_NEON_GEBP_NR=4",
+++        "EIGEN_LSX_GEBP_NR=4",
+++    ],
++     deps = [
++         ":eigen_spatial_convolutions-inl",
++         "//xla/tsl/framework/contraction:eigen_contraction_kernel",
++diff --git a/third_party/extensions/llvm.bzl b/third_party/extensions/llvm.bzl
++--- a/third_party/extensions/llvm.bzl
+++++ b/third_party/extensions/llvm.bzl
++@@ -52,6 +52,7 @@
++             "AArch64",
++             "AMDGPU",
++             "ARM",
+++            "LoongArch",
++             "NVPTX",
++             "PowerPC",
++             "RISCV",
++diff --git a/xla/tsl/BUILD b/xla/tsl/BUILD
++--- a/xla/tsl/BUILD
+++++ b/xla/tsl/BUILD
++@@ -378,6 +378,15 @@
++         ":macos_arm64",
++         ":windows_aarch64",
++         ":linux_armhf",
+++        ":with_cross_compiler_support",
+++    ],
+++    visibility = ["//visibility:public"],
+++)
+++
+++selects.config_setting_group(
+++    name = "loongarch64_or_cross",
+++    match_any = [
+++        ":linux_loongarch64",
++         ":with_cross_compiler_support",
++     ],
++     visibility = ["//visibility:public"],
++diff --git a/xla/tsl/platform/default/build_config_root.bzl b/xla/tsl/platform/default/build_config_root.bzl
++--- a/xla/tsl/platform/default/build_config_root.bzl
+++++ b/xla/tsl/platform/default/build_config_root.bzl
++@@ -156,6 +156,12 @@
++     _ = then  # @unused
++     return otherwise
++ 
+++def if_llvm_loongarch_available(then, otherwise = []):
+++    return select({
+++        str(Label("//xla/tsl:loongarch64_or_cross")): then,
+++        "//conditions:default": otherwise,
+++    })
+++
++ def if_llvm_powerpc_available(then, otherwise = []):
++     return select({
++         str(Label("//xla/tsl:ppc64le_or_cross")): then,
++diff --git a/xla/tsl/platform/build_config_root.bzl b/xla/tsl/platform/build_config_root.bzl
++--- a/xla/tsl/platform/build_config_root.bzl
+++++ b/xla/tsl/platform/build_config_root.bzl
++@@ -25,6 +25,7 @@
++     _if_llvm_aarch32_available = "if_llvm_aarch32_available",
++     _if_llvm_aarch64_available = "if_llvm_aarch64_available",
++     _if_llvm_arm_available = "if_llvm_arm_available",
+++    _if_llvm_loongarch_available = "if_llvm_loongarch_available",
++     _if_llvm_powerpc_available = "if_llvm_powerpc_available",
++     _if_llvm_riscv_available = "if_llvm_riscv_available",
++     _if_llvm_system_z_available = "if_llvm_system_z_available",
++@@ -47,6 +48,7 @@
++ if_llvm_aarch32_available = _if_llvm_aarch32_available
++ if_llvm_aarch64_available = _if_llvm_aarch64_available
++ if_llvm_arm_available = _if_llvm_arm_available
+++if_llvm_loongarch_available = _if_llvm_loongarch_available
++ if_llvm_powerpc_available = _if_llvm_powerpc_available
++ if_llvm_riscv_available = _if_llvm_riscv_available
++ if_llvm_system_z_available = _if_llvm_system_z_available
++diff --git a/xla/service/cpu/BUILD b/xla/service/cpu/BUILD
++--- a/xla/service/cpu/BUILD
+++++ b/xla/service/cpu/BUILD
++@@ -27,6 +27,7 @@
++ load(
++     "//xla/tsl/platform:build_config_root.bzl",
++     "if_llvm_aarch64_available",
+++    "if_llvm_loongarch_available",
++     "if_llvm_powerpc_available",
++     "if_llvm_riscv_available",
++     "if_llvm_system_z_available",
++@@ -393,6 +394,8 @@
++         "@llvm-project//llvm:PowerPCCodeGen",  # fixdeps: keep
++     ]) + if_llvm_riscv_available([
++         "@llvm-project//llvm:RISCVCodeGen",  # fixdeps: keep
+++    ]) + if_llvm_loongarch_available([
+++        "@llvm-project//llvm:LoongArchCodeGen",  # fixdeps: keep
++     ]) + if_llvm_system_z_available([
++         "@llvm-project//llvm:SystemZCodeGen",  # fixdeps: keep
++     ]) + if_llvm_x86_available([
++@@ -1887,6 +1890,8 @@
++         "@llvm-project//llvm:PowerPCCodeGen",  # fixdeps: keep
++     ]) + if_llvm_riscv_available([
++         "@llvm-project//llvm:RISCVCodeGen",  # fixdeps: keep
+++    ]) + if_llvm_loongarch_available([
+++        "@llvm-project//llvm:LoongArchCodeGen",  # fixdeps: keep
++     ]) + if_llvm_system_z_available([
++         "@llvm-project//llvm:SystemZCodeGen",  # fixdeps: keep
++     ]) + if_llvm_x86_available([
++diff --git a/xla/codegen/intrinsic/BUILD b/xla/codegen/intrinsic/BUILD
++--- a/xla/codegen/intrinsic/BUILD
+++++ b/xla/codegen/intrinsic/BUILD
++@@ -17,6 +17,7 @@
++ load(
++     "//xla/tsl/platform:build_config_root.bzl",
++     "if_llvm_aarch64_available",
+++    "if_llvm_loongarch_available",
++     "if_llvm_powerpc_available",
++     "if_llvm_riscv_available",
++     "if_llvm_system_z_available",
++@@ -167,6 +168,9 @@
++     ]) + if_llvm_riscv_available([
++         "@llvm-project//llvm:RISCVAsmParser",  # fixdeps: keep
++         "@llvm-project//llvm:RISCVCodeGen",  # fixdeps: keep
+++    ]) + if_llvm_loongarch_available([
+++        "@llvm-project//llvm:LoongArchAsmParser",  # fixdeps: keep
+++        "@llvm-project//llvm:LoongArchCodeGen",  # fixdeps: keep
++     ]) + if_llvm_system_z_available([
++         "@llvm-project//llvm:SystemZAsmParser",  # fixdeps: keep
++         "@llvm-project//llvm:SystemZCodeGen",  # fixdeps: keep
++diff --git a/xla/util/BUILD b/xla/util/BUILD
++--- a/xla/util/BUILD
+++++ b/xla/util/BUILD
++@@ -23,6 +23,7 @@
++     "if_llvm_aarch32_available",
++     "if_llvm_aarch64_available",
++     "if_llvm_hexagon_available",
+++    "if_llvm_loongarch_available",
++     "if_llvm_powerpc_available",
++     "if_llvm_system_z_available",
++     "if_llvm_x86_available",
++@@ -134,6 +135,9 @@
++     ]) + if_llvm_powerpc_available([
++         "@llvm-project//llvm:PowerPCAsmParser",
++         "@llvm-project//llvm:PowerPCCodeGen",
+++    ]) + if_llvm_loongarch_available([
+++        "@llvm-project//llvm:LoongArchAsmParser",
+++        "@llvm-project//llvm:LoongArchCodeGen",
++     ]) + if_llvm_system_z_available([
++         "@llvm-project//llvm:SystemZAsmParser",
++         "@llvm-project//llvm:SystemZCodeGen",
++diff --git a/xla/backends/cpu/codegen/tools/BUILD b/xla/backends/cpu/codegen/tools/BUILD
++--- a/xla/backends/cpu/codegen/tools/BUILD
+++++ b/xla/backends/cpu/codegen/tools/BUILD
++@@ -18,6 +18,7 @@
++ load(
++     "//xla/tsl/platform:build_config_root.bzl",
++     "if_llvm_aarch64_available",
+++    "if_llvm_loongarch_available",
++     "if_llvm_powerpc_available",
++     "if_llvm_riscv_available",
++     "if_llvm_system_z_available",
++@@ -60,6 +61,8 @@
++         "@llvm-project//llvm:PowerPCCodeGen",  # fixdeps: keep
++     ]) + if_llvm_riscv_available([
++         "@llvm-project//llvm:RISCVCodeGen",  # fixdeps: keep
+++    ]) + if_llvm_loongarch_available([
+++        "@llvm-project//llvm:LoongArchCodeGen",  # fixdeps: keep
++     ]) + if_llvm_system_z_available([
++         "@llvm-project//llvm:SystemZCodeGen",  # fixdeps: keep
++     ]) + if_llvm_x86_available([
++diff --git a/xla/backends/cpu/codegen/BUILD b/xla/backends/cpu/codegen/BUILD
++--- a/xla/backends/cpu/codegen/BUILD
+++++ b/xla/backends/cpu/codegen/BUILD
++@@ -20,6 +20,7 @@
++     "//xla/tsl/platform:build_config_root.bzl",
++     "if_llvm_aarch32_available",
++     "if_llvm_aarch64_available",
+++    "if_llvm_loongarch_available",
++     "if_llvm_powerpc_available",
++     "if_llvm_riscv_available",
++     "if_llvm_system_z_available",
++@@ -113,6 +114,8 @@
++         "XLA_LLVM_AARCH64_AVAILABLE=1",
++     ]) + if_llvm_powerpc_available([
++         "XLA_LLVM_POWERPC_AVAILABLE=1",
+++    ]) + if_llvm_loongarch_available([
+++        "XLA_LLVM_LOONGARCH_AVAILABLE=1",
++     ]) + if_llvm_system_z_available([
++         "XLA_LLVM_S390X_AVAILABLE=1",
++     ]) + if_llvm_x86_available([
++@@ -333,6 +336,8 @@
++         "@llvm-project//llvm:PowerPCCodeGen",  # fixdeps: keep
++     ]) + if_llvm_riscv_available([
++         "@llvm-project//llvm:RISCVCodeGen",  # fixdeps: keep
+++    ]) + if_llvm_loongarch_available([
+++        "@llvm-project//llvm:LoongArchCodeGen",  # fixdeps: keep
++     ]) + if_llvm_system_z_available([
++         "@llvm-project//llvm:SystemZCodeGen",  # fixdeps: keep
++     ]) + if_llvm_x86_available([
++diff --git a/xla/tools/BUILD b/xla/tools/BUILD
++--- a/xla/tools/BUILD
+++++ b/xla/tools/BUILD
++@@ -37,6 +37,7 @@
++     "if_llvm_aarch32_available",
++     "if_llvm_aarch64_available",
++     "if_llvm_hexagon_available",
+++    "if_llvm_loongarch_available",
++     "if_llvm_powerpc_available",
++     "if_llvm_system_z_available",
++     "if_llvm_x86_available",
++@@ -1094,6 +1095,9 @@
++     ]) + if_llvm_powerpc_available([
++         "@llvm-project//llvm:PowerPCAsmParser",  # fixdeps: keep
++         "@llvm-project//llvm:PowerPCCodeGen",  # fixdeps: keep
+++    ]) + if_llvm_loongarch_available([
+++        "@llvm-project//llvm:LoongArchAsmParser",  # fixdeps: keep
+++        "@llvm-project//llvm:LoongArchCodeGen",  # fixdeps: keep
++     ]) + if_llvm_system_z_available([
++         "@llvm-project//llvm:SystemZAsmParser",  # fixdeps: keep
++         "@llvm-project//llvm:SystemZCodeGen",  # fixdeps: keep
++@@ -1130,6 +1134,8 @@
++         "XLA_LLVM_HEXAGON_AVAILABLE=1",
++     ]) + if_llvm_powerpc_available([
++         "XLA_LLVM_POWERPC_AVAILABLE=1",
+++    ]) + if_llvm_loongarch_available([
+++        "XLA_LLVM_LOONGARCH_AVAILABLE=1",
++     ]) + if_llvm_system_z_available([
++         "XLA_LLVM_S390X_AVAILABLE=1",
++     ]) + if_llvm_x86_available([
++diff --git a/xla/codegen/intrinsic/cpp/BUILD b/xla/codegen/intrinsic/cpp/BUILD
++--- a/xla/codegen/intrinsic/cpp/BUILD
+++++ b/xla/codegen/intrinsic/cpp/BUILD
++@@ -20,6 +20,7 @@
++     "//xla/tsl/platform/default:build_config_root.bzl",
++     "if_llvm_aarch32_available",
++     "if_llvm_hexagon_available",
+++    "if_llvm_loongarch_available",
++     "if_llvm_powerpc_available",
++     "if_llvm_system_z_available",
++     "if_llvm_x86_available",
++@@ -59,6 +60,8 @@
++         "TF_LLVM_HEXAGON_AVAILABLE=1",
++     ]) + if_llvm_powerpc_available([
++         "TF_LLVM_POWERPC_AVAILABLE=1",
+++    ]) + if_llvm_loongarch_available([
+++        "TF_LLVM_LOONGARCH_AVAILABLE=1",
++     ]) + if_llvm_system_z_available([
++         "TF_LLVM_S390X_AVAILABLE=1",
++     ]) + if_llvm_x86_available([
++@@ -80,6 +83,8 @@
++         "@llvm-project//llvm:HexagonCodeGen",
++     ]) + if_llvm_powerpc_available([
++         "@llvm-project//llvm:PowerPCCodeGen",
+++    ]) + if_llvm_loongarch_available([
+++        "@llvm-project//llvm:LoongArchCodeGen",
++     ]) + if_llvm_system_z_available([
++         "@llvm-project//llvm:SystemZCodeGen",
++     ]) + if_llvm_x86_available([
++diff --git a/xla/backends/cpu/codegen/ir_compiler.cc b/xla/backends/cpu/codegen/ir_compiler.cc
++--- a/xla/backends/cpu/codegen/ir_compiler.cc
+++++ b/xla/backends/cpu/codegen/ir_compiler.cc
++@@ -106,6 +106,13 @@
++   LLVMInitializePowerPCAsmParser();
++   LLVMInitializePowerPCAsmPrinter();
++ #endif
+++#if XLA_LLVM_LOONGARCH_AVAILABLE
+++  LLVMInitializeLoongArchTarget();
+++  LLVMInitializeLoongArchTargetInfo();
+++  LLVMInitializeLoongArchTargetMC();
+++  LLVMInitializeLoongArchAsmParser();
+++  LLVMInitializeLoongArchAsmPrinter();
+++#endif
++ #if XLA_LLVM_S390X_AVAILABLE
++   LLVMInitializeSystemZTarget();
++   LLVMInitializeSystemZTargetInfo();
++diff --git a/xla/tools/xla_compile_lib.cc b/xla/tools/xla_compile_lib.cc
++--- a/xla/tools/xla_compile_lib.cc
+++++ b/xla/tools/xla_compile_lib.cc
++@@ -375,6 +375,13 @@
++   LLVMInitializePowerPCAsmParser();
++   LLVMInitializePowerPCAsmPrinter();
++ #endif
+++#if XLA_LLVM_LOONGARCH_AVAILABLE
+++  LLVMInitializeLoongArchTarget();
+++  LLVMInitializeLoongArchTargetInfo();
+++  LLVMInitializeLoongArchTargetMC();
+++  LLVMInitializeLoongArchAsmParser();
+++  LLVMInitializeLoongArchAsmPrinter();
+++#endif
++ #if XLA_LLVM_S390X_AVAILABLE
++   LLVMInitializeSystemZTarget();
++   LLVMInitializeSystemZTargetInfo();
++diff --git a/xla/codegen/intrinsic/cpp/embed_bitcode.cc b/xla/codegen/intrinsic/cpp/embed_bitcode.cc
++--- a/xla/codegen/intrinsic/cpp/embed_bitcode.cc
+++++ b/xla/codegen/intrinsic/cpp/embed_bitcode.cc
++@@ -177,6 +177,12 @@
++   LLVMInitializePowerPCTargetMC();
++   LLVMInitializePowerPCAsmPrinter();
++ #endif
+++#if TF_LLVM_LOONGARCH_AVAILABLE
+++  LLVMInitializeLoongArchTargetInfo();
+++  LLVMInitializeLoongArchTarget();
+++  LLVMInitializeLoongArchTargetMC();
+++  LLVMInitializeLoongArchAsmPrinter();
+++#endif
++ #if TF_LLVM_S390X_AVAILABLE
++   LLVMInitializeSystemZTargetInfo();
++   LLVMInitializeSystemZTarget();
++diff --git a/third_party/llvm/workspace.bzl b/third_party/llvm/workspace.bzl
++--- a/third_party/llvm/workspace.bzl
+++++ b/third_party/llvm/workspace.bzl
++@@ -38,6 +38,7 @@
++             "//third_party/llvm:toolchains.patch",
++             "//third_party/llvm:lit_test.patch",
++             "//third_party/llvm:run_lit.patch",
+++            "//third_party/llvm:loongarch64.patch",
++         ],
++         link_files = {"//third_party/llvm:run_lit.sh": "mlir/run_lit.sh"},
++     )
++diff --git a/third_party/llvm/loongarch64.patch b/third_party/llvm/loongarch64.patch
++new file mode 100644
++--- /dev/null
+++++ b/third_party/llvm/loongarch64.patch
++@@ -0,0 +1,30 @@
+++diff --git a/utils/bazel/llvm-project-overlay/llvm/BUILD.bazel b/utils/bazel/llvm-project-overlay/llvm/BUILD.bazel
+++--- a/utils/bazel/llvm-project-overlay/llvm/BUILD.bazel
++++++ b/utils/bazel/llvm-project-overlay/llvm/BUILD.bazel
+++@@ -111,6 +111,15 @@
+++     constraint_values = [
+++         "@platforms//os:linux",
+++         "@platforms//cpu:aarch64",
++++    ],
++++    visibility = ["//visibility:public"],
++++)
++++
++++config_setting(
++++    name = "linux_loongarch64",
++++    constraint_values = [
++++        "@platforms//os:linux",
++++        "@platforms//cpu:loongarch64",
+++     ],
+++     visibility = ["//visibility:public"],
+++ )
+++diff --git a/utils/bazel/llvm-project-overlay/llvm/config.bzl b/utils/bazel/llvm-project-overlay/llvm/config.bzl
+++--- a/utils/bazel/llvm-project-overlay/llvm/config.bzl
++++++ b/utils/bazel/llvm-project-overlay/llvm/config.bzl
+++@@ -114,6 +114,7 @@
+++     Label("//llvm:macos_x86_64"): native_arch_defines("X86", "x86_64-unknown-darwin"),
+++     Label("//llvm:macos_x86_64_default"): native_arch_defines("X86", "x86_64-unknown-darwin"),
+++     Label("//llvm:linux_aarch64"): native_arch_defines("AArch64", "aarch64-unknown-linux-gnu"),
++++    Label("//llvm:linux_loongarch64"): native_arch_defines("LoongArch", "loongarch64-unknown-linux-gnu"),
+++     Label("//llvm:linux_ppc64le"): native_arch_defines("PowerPC", "powerpc64le-unknown-linux-gnu"),
+++     Label("//llvm:linux_riscv64"): native_arch_defines("RISCV", "riscv64-unknown-linux-gnu"),
+++     Label("//llvm:linux_s390x"): native_arch_defines("SystemZ", "systemz-unknown-linux_gnu"),
++diff --git a/xla/codegen/intrinsic/intrinsic.h b/xla/codegen/intrinsic/intrinsic.h
++--- a/xla/codegen/intrinsic/intrinsic.h
+++++ b/xla/codegen/intrinsic/intrinsic.h
++@@ -44,6 +44,7 @@
++   kSystemZCpu,
++   kNvidiaGpu,
++   kAmdGpu,
+++  kLoongArchCpu,
++ };
++ 
++ struct IntrinsicOptions {
++diff --git a/xla/backends/cpu/codegen/ir_compiler.cc b/xla/backends/cpu/codegen/ir_compiler.cc
++--- a/xla/backends/cpu/codegen/ir_compiler.cc
+++++ b/xla/backends/cpu/codegen/ir_compiler.cc
++@@ -401,6 +401,8 @@
++     device_type = xla::codegen::intrinsics::DeviceType::kArmCpu;
++   } else if (target_triple.isSystemZ()) {
++     device_type = xla::codegen::intrinsics::DeviceType::kSystemZCpu;
+++  } else if (target_triple.isLoongArch64()) {
+++    device_type = xla::codegen::intrinsics::DeviceType::kLoongArchCpu;
++   } else {
++     LOG(FATAL) << "Unsupported CPU type: " << target_triple.str();
++   }
++diff --git a/xla/codegen/intrinsic_lib.cc b/xla/codegen/intrinsic_lib.cc
++--- a/xla/codegen/intrinsic_lib.cc
+++++ b/xla/codegen/intrinsic_lib.cc
++@@ -133,7 +133,8 @@
++     : options_(options) {
++   if (options.device_type == intrinsics::DeviceType::kIntelCpu ||
++       options.device_type == intrinsics::DeviceType::kAmdCpu ||
++-      options.device_type == intrinsics::DeviceType::kArmCpu) {
+++      options.device_type == intrinsics::DeviceType::kArmCpu ||
+++      options.device_type == intrinsics::DeviceType::kLoongArchCpu) {
++     auto eigen_lib = std::make_unique<CppGenIntrinsicLibrary>(
++         GetCppGenIrString(options), "eigen");
++     ir_libraries_.push_back(std::move(eigen_lib));
++diff --git a/third_party/gpus/crosstool/BUILD.rocm.tpl b/third_party/gpus/crosstool/BUILD.rocm.tpl
++--- a/third_party/gpus/crosstool/BUILD.rocm.tpl
+++++ b/third_party/gpus/crosstool/BUILD.rocm.tpl
++@@ -97,7 +97,7 @@
++         "-lstdc++",
++         "-lm",
++     ],
++-    linker_bin_path = "external/config_rocm_hipcc/rocm/" + _HIPCC_CONFIG.rocm_root + "/bin",
+++    linker_bin_path = Label("@config_rocm_hipcc//rocm:build_defs.bzl").workspace_root + "/rocm/" + _HIPCC_CONFIG.rocm_root + "/bin",
++     opt_compile_flags = [
++         "-g0",
++         "-O2",
++diff --git a/third_party/gpus/crosstool/hipcc_cc_toolchain_config.bzl.tpl b/third_party/gpus/crosstool/hipcc_cc_toolchain_config.bzl.tpl
++--- a/third_party/gpus/crosstool/hipcc_cc_toolchain_config.bzl.tpl
+++++ b/third_party/gpus/crosstool/hipcc_cc_toolchain_config.bzl.tpl
++@@ -1131,7 +1131,7 @@
++     # ROCm HIPcc feature from hipcc_config()
++     _hipcc_config = hipcc_config()
++     # Construct full paths - config_rocm_hipcc is in external workspace
++-    _workspace_prefix = "external/config_rocm_hipcc/rocm"
+++    _workspace_prefix = Label("@config_rocm_hipcc//rocm:build_defs.bzl").workspace_root + "/rocm"
++     _rocm_path = _workspace_prefix + "/" + _hipcc_config.rocm_root
++ 
++     rocm_hipcc_feature = feature(
++diff --git a/third_party/gpus/crosstool/BUILD.rocm.tpl b/third_party/gpus/crosstool/BUILD.rocm.tpl
++--- a/third_party/gpus/crosstool/BUILD.rocm.tpl
+++++ b/third_party/gpus/crosstool/BUILD.rocm.tpl
++@@ -3,7 +3,7 @@
++ 
++ load("@config_rocm_hipcc//rocm:build_defs.bzl", "hipcc_config")
++ load("@local_config_clang//:clang.bzl", "local_clang")
++-load(":cc_toolchain_config.bzl", "cc_toolchain_config")
+++load(":cc_toolchain_config.bzl", "HIPCC_WORKSPACE_ROOT", "cc_toolchain_config")
++ 
++ # Local clang configuration for non-hermetic toolchain
++ _LOCAL_CLANG = local_clang()
++@@ -97,7 +97,7 @@
++         "-lstdc++",
++         "-lm",
++     ],
++-    linker_bin_path = Label("@config_rocm_hipcc//rocm:build_defs.bzl").workspace_root + "/rocm/" + _HIPCC_CONFIG.rocm_root + "/bin",
+++    linker_bin_path = HIPCC_WORKSPACE_ROOT + "/rocm/" + _HIPCC_CONFIG.rocm_root + "/bin",
++     opt_compile_flags = [
++         "-g0",
++         "-O2",
++diff --git a/third_party/gpus/crosstool/hipcc_cc_toolchain_config.bzl.tpl b/third_party/gpus/crosstool/hipcc_cc_toolchain_config.bzl.tpl
++--- a/third_party/gpus/crosstool/hipcc_cc_toolchain_config.bzl.tpl
+++++ b/third_party/gpus/crosstool/hipcc_cc_toolchain_config.bzl.tpl
++@@ -31,6 +31,8 @@
++ load("@config_rocm_hipcc//rocm:build_defs.bzl", "hipcc_config")
++ load("@rules_cc//cc/toolchains:cc_toolchain_config_info.bzl", "CcToolchainConfigInfo")
++ 
+++HIPCC_WORKSPACE_ROOT = Label("@config_rocm_hipcc//rocm:build_defs.bzl").workspace_root
+++
++ all_compile_actions = [
++     ACTION_NAMES.c_compile,
++     ACTION_NAMES.cpp_compile,
++@@ -1131,7 +1133,7 @@
++     # ROCm HIPcc feature from hipcc_config()
++     _hipcc_config = hipcc_config()
++     # Construct full paths - config_rocm_hipcc is in external workspace
++-    _workspace_prefix = Label("@config_rocm_hipcc//rocm:build_defs.bzl").workspace_root + "/rocm"
+++    _workspace_prefix = HIPCC_WORKSPACE_ROOT + "/rocm"
++     _rocm_path = _workspace_prefix + "/" + _hipcc_config.rocm_root
++ 
++     rocm_hipcc_feature = feature(
++diff --git a/xla/codegen/intrinsic/cpp/intrinsic_declarations.h b/xla/codegen/intrinsic/cpp/intrinsic_declarations.h
++--- a/xla/codegen/intrinsic/cpp/intrinsic_declarations.h
+++++ b/xla/codegen/intrinsic/cpp/intrinsic_declarations.h
++@@ -63,6 +63,13 @@
++     if (!AreEigenIntrinsicsAvailable()) {
++       return {};
++     }
+++#if defined(__loongarch64)
+++    // Clang's LoongArch C++ vector ABI coerces 128-bit vectors to integers
+++    // and passes wider vectors indirectly. The embedded C++ bitcode therefore
+++    // does not match the vector signatures used by the XLA intrinsic callers.
+++    // Use the existing scalar intrinsic lowering instead.
+++    return {{Type::S(xla::F32)}, {Type::S(xla::F64)}};
+++#endif
++     // On ARM NEON, Remez reciprocal division (1.0f / abs_x) can trigger
++     // division traps or underflow near zero under hardware Flush-To-Zero (FTZ)
++     // execution. We advertise scalar support only so that MLIR automatically
++diff --git a/xla/backends/cpu/codegen/builtin_definition_generator.cc b/xla/backends/cpu/codegen/builtin_definition_generator.cc
++--- a/xla/backends/cpu/codegen/builtin_definition_generator.cc
+++++ b/xla/backends/cpu/codegen/builtin_definition_generator.cc
++@@ -130,6 +130,31 @@
++ 
++ #endif  // _MSC_VER
++ 
+++#if defined(__loongarch64)
+++// LLVM's LoongArch hard-float FP16 libcalls use NaN-boxed values in FPRs.
+++// Keep the existing __gnu_* helper ABI (including older host compilers)
+++// and adapt only the addresses exposed to the JIT.
+++static float LoongArchTruncF32ToF16(float value) {
+++  XlaF16ABIType half = __gnu_f2h_ieee(value);
+++  uint16_t bits;
+++  std::memcpy(&bits, &half, sizeof(bits));
+++  uint32_t boxed = 0xffff0000u | bits;
+++  float result;
+++  std::memcpy(&result, &boxed, sizeof(result));
+++  return result;
+++}
+++
+++static float LoongArchExtendF16ToF32(float value) {
+++  XlaF16ABIType half;
+++  std::memcpy(&half, &value, sizeof(half));
+++  return __gnu_h2f_ieee(half);
+++}
+++
+++static float LoongArchTruncF64ToF16(double value) {
+++  return LoongArchTruncF32ToF16(static_cast<float>(value));
+++}
+++#endif
+++
++ template <typename R, typename... Args>
++ static llvm::orc::ExecutorSymbolDef SymbolDef(R (*func)(Args...)) {
++   // We register runtime symbols as weak, because during concurrent compilation
++@@ -165,7 +190,13 @@
++   registry["__gnu_f2h_ieee"] = SymbolDef(__gnu_f2h_ieee);
++   registry["__gnu_h2f_ieee"] = SymbolDef(__gnu_h2f_ieee);
++ 
+++#if defined(__loongarch64)
+++  registry["__truncsfhf2"] = SymbolDef(LoongArchTruncF32ToF16);
+++  registry["__extendhfsf2"] = SymbolDef(LoongArchExtendF16ToF32);
+++  registry["__truncdfhf2"] = SymbolDef(LoongArchTruncF64ToF16);
+++#else
++   registry["__truncdfhf2"] = SymbolDef(__truncdfhf2);
+++#endif
++   registry["__truncdfbf2"] = SymbolDef(__truncdfbf2);
++   registry["__truncsfbf2"] = SymbolDef(__truncsfbf2);
++ 

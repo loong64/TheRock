@@ -1,0 +1,62 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?B?5ZC05bCP55m9?= <296015668@qq.com>
+Date: Fri, 13 Nov 2026 20:28:47 +0800
+Subject: [PATCH] kpack: support loongarch64
+
+---
+diff --git a/shared/kpack/python/rocm_kpack/elf/types.py b/shared/kpack/python/rocm_kpack/elf/types.py
+index 0703237dcd7..323e45d6ba1 100644
+--- a/shared/kpack/python/rocm_kpack/elf/types.py
++++ b/shared/kpack/python/rocm_kpack/elf/types.py
+@@ -23,6 +23,7 @@ ELF_MAGIC = b"\x7fELF"
+ EM_X86_64 = 62
+ EM_PPC64 = 21
+ EM_RISCV = 243
++EM_LOONGARCH = 258
+ 
+ # ELF header offsets (for direct byte access)
+ E_IDENT_OFFSET = 0
+@@ -107,6 +108,7 @@ R_X86_64_RELATIVE = 8  # Used for PIE/shared library pointer adjustments
+ 
+ # Relocation types (ppc64le)
+ R_PPC64_RELATIVE = 22  # Used for PIE/shared library pointer adjustments
++R_LARCH_RELATIVE = 3
+ 
+ # Relocation types (riscv64)
+ R_RISCV_RELATIVE = 3  # Used for PIE/shared library pointer adjustments
+@@ -587,6 +589,7 @@ _ARCH_CONFIGS: dict[int, ArchConfig] = {
+     EM_X86_64: ArchConfig(page_size=0x1000, r_relative=R_X86_64_RELATIVE),
+     EM_PPC64: ArchConfig(page_size=0x10000, r_relative=R_PPC64_RELATIVE),
+     EM_RISCV: ArchConfig(page_size=0x1000, r_relative=R_RISCV_RELATIVE),
++    EM_LOONGARCH: ArchConfig(page_size=0x10000, r_relative=R_LARCH_RELATIVE),
+ }
+ 
+ 
+diff --git a/shared/kpack/tests/elf/test_types.py b/shared/kpack/tests/elf/test_types.py
+index f9cc138ebb0..acb29f48014 100644
+--- a/shared/kpack/tests/elf/test_types.py
++++ b/shared/kpack/tests/elf/test_types.py
+@@ -11,6 +11,8 @@ from rocm_kpack.elf.types import (
+     EM_X86_64,
+     EM_RISCV,
+     R_RISCV_RELATIVE,
++    EM_LOONGARCH,
++    R_LARCH_RELATIVE,
+ )
+ 
+ 
+@@ -115,6 +117,14 @@ class TestRelaEntryTargetAddress:
+ 
+ 
+ class TestArchConfig:
++    def test_loongarch64_config(self):
++        config = get_arch_config(EM_LOONGARCH)
++        assert EM_LOONGARCH == 258
++        assert config.page_size == 0x10000
++        assert config.r_relative == R_LARCH_RELATIVE == 3
++        rela = RelaEntry(r_offset=0x1000, r_info=RelaEntry.make_info(sym=0, type_=R_LARCH_RELATIVE), r_addend=0x5000)
++        assert rela.targets_range(0x5000, 0x1000, r_relative=config.r_relative)
++
+     """Tests for ArchConfig and get_arch_config()."""
+ 
+     def test_x86_64_config(self):

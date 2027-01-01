@@ -14,6 +14,7 @@ set -euo pipefail
 
 BUILD_ROOT="${1:?Build directory required}"
 INSTALL_ROOT="/opt/python-shared"
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 
 # Python versions to build (major.minor.patch)
 PYTHON_VERSIONS=(
@@ -64,6 +65,12 @@ build_python() {
 
   # Extract
   tar xzf "${BUILD_ROOT}/Python-${version}.tgz" -C "${BUILD_ROOT}"
+
+  case "$(uname -m):${version}" in
+    loongarch64:3.10.*|loongarch64:3.11.*)
+      (cd "$src_dir" && python3 "$SCRIPT_DIR/patch_third_party_source.py" "$SCRIPT_DIR/cpython")
+      ;;
+  esac
 
   # Configure and build out-of-tree
   mkdir -p "${build_dir}"

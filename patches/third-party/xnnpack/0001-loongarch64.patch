@@ -1,0 +1,3916 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 856a47d1a6..94606bc2f6 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -131,6 +131,19 @@ ELSEIF(CMAKE_C_COMPILER_ID STREQUAL "GNU" AND CMAKE_C_COMPILER_VERSION VERSION_L
+   SET(XNNPACK_ENABLE_ARM_SME2 OFF)
+ ENDIF()
+ OPTION(XNNPACK_ENABLE_RISCV_VECTOR "Build XNNPACK with RISC-V Vector micro-kernels" ON)
++OPTION(XNNPACK_ENABLE_LOONGARCH_SX "Build XNNPACK with LoongArch SX micro-kernels" ON)
++OPTION(XNNPACK_ENABLE_LOONGARCH_ASX "Build XNNPACK with LoongArch ASX micro-kernels" ON)
++IF(XNNPACK_TARGET_PROCESSOR STREQUAL "loongarch64")
++  INCLUDE(CheckCCompilerFlag)
++  CHECK_C_COMPILER_FLAG("-mlsx" XNNPACK_COMPILER_LSX)
++  CHECK_C_COMPILER_FLAG("-mlasx" XNNPACK_COMPILER_LASX)
++  IF(NOT XNNPACK_COMPILER_LSX)
++    SET(XNNPACK_ENABLE_LOONGARCH_SX OFF)
++  ENDIF()
++  IF(NOT XNNPACK_COMPILER_LASX)
++    SET(XNNPACK_ENABLE_LOONGARCH_ASX OFF)
++  ENDIF()
++ENDIF()
+ OPTION(XNNPACK_ENABLE_VSX "Build XNNPACK with VSX Vector micro-kernels for Power" ON)
+ OPTION(XNNPACK_ENABLE_AVXVNNI "Build XNNPACK with AVX-VNNI micro-kernels" ON)
+ IF(CMAKE_C_COMPILER_ID STREQUAL "GNU")
+@@ -285,6 +298,8 @@ ADD_COMPILE_DEFINITIONS("XNN_ENABLE_ARM_I8MM=$<BOOL:${XNNPACK_ENABLE_ARM_I8MM}>"
+ ADD_COMPILE_DEFINITIONS("XNN_ENABLE_ARM_SME=$<BOOL:${XNNPACK_ENABLE_ARM_SME}>")
+ ADD_COMPILE_DEFINITIONS("XNN_ENABLE_ARM_SME2=$<BOOL:${XNNPACK_ENABLE_ARM_SME2}>")
+ ADD_COMPILE_DEFINITIONS("XNN_ENABLE_RISCV_VECTOR=$<BOOL:${XNNPACK_ENABLE_RISCV_VECTOR}>")
++ADD_COMPILE_DEFINITIONS("XNN_ENABLE_LOONGARCH_SX=$<BOOL:${XNNPACK_ENABLE_LOONGARCH_SX}>")
++ADD_COMPILE_DEFINITIONS("XNN_ENABLE_LOONGARCH_ASX=$<BOOL:${XNNPACK_ENABLE_LOONGARCH_ASX}>")
+ ADD_COMPILE_DEFINITIONS("XNN_ENABLE_AVXVNNI=$<BOOL:${XNNPACK_ENABLE_AVXVNNI}>")
+ ADD_COMPILE_DEFINITIONS("XNN_ENABLE_AVXVNNIINT8=$<BOOL:${XNNPACK_ENABLE_AVXVNNIINT8}>")
+ ADD_COMPILE_DEFINITIONS("XNN_ENABLE_AVX256SKX=$<BOOL:${XNNPACK_ENABLE_AVX256SKX}>")
+@@ -767,6 +782,19 @@ IF(XNNPACK_TARGET_PROCESSOR MATCHES "^riscv")
+   ENDIF()
+ ENDIF()
+ 
++IF(XNNPACK_TARGET_PROCESSOR STREQUAL "loongarch64")
++  IF(XNNPACK_ENABLE_LOONGARCH_SX)
++    LIST(APPEND PROD_MICROKERNEL_SRCS ${PROD_LSX_MICROKERNEL_SRCS})
++    LIST(APPEND NON_PROD_MICROKERNEL_SRCS ${NON_PROD_LSX_MICROKERNEL_SRCS})
++    SET_PROPERTY(SOURCE ${ALL_LSX_MICROKERNEL_SRCS} APPEND_STRING PROPERTY COMPILE_FLAGS " -mlsx -mno-lasx ")
++  ENDIF()
++  IF(XNNPACK_ENABLE_LOONGARCH_ASX)
++    LIST(APPEND PROD_MICROKERNEL_SRCS ${PROD_LASX_MICROKERNEL_SRCS})
++    LIST(APPEND NON_PROD_MICROKERNEL_SRCS ${NON_PROD_LASX_MICROKERNEL_SRCS})
++    SET_PROPERTY(SOURCE ${ALL_LASX_MICROKERNEL_SRCS} APPEND_STRING PROPERTY COMPILE_FLAGS " -mlasx ")
++  ENDIF()
++ENDIF()
++
+ SET(ALL_MICROKERNEL_SRCS ${PROD_MICROKERNEL_SRCS} ${NON_PROD_MICROKERNEL_SRCS})
+ 
+ LIST(SORT PROD_MICROKERNEL_SRCS)
+diff --git a/cmake/gen/lasx_microkernels.cmake b/cmake/gen/lasx_microkernels.cmake
+new file mode 100644
+index 0000000000..a9e51ca7e9
+--- /dev/null
++++ b/cmake/gen/lasx_microkernels.cmake
+@@ -0,0 +1,32 @@
++# Copyright 2022 Google LLC
++#
++# This source code is licensed under the BSD-style license found in the
++# LICENSE file in the root directory of this source tree.
++#
++# Description: microkernel filename lists for lasx
++#
++# Auto-generated file. Do not edit!
++#   Generator: tools/update-microkernels.py
++
++
++SET(PROD_LASX_MICROKERNEL_SRCS
++  src/f32-vbinary/gen/f32-vadd-lasx-u8.c
++  src/f32-vbinary/gen/f32-vaddc-lasx-u8.c
++  src/f32-vbinary/gen/f32-vdiv-lasx-u8.c
++  src/f32-vbinary/gen/f32-vdivc-lasx-u8.c
++  src/f32-vbinary/gen/f32-vmul-lasx-u8.c
++  src/f32-vbinary/gen/f32-vmulc-lasx-u8.c
++  src/f32-vbinary/gen/f32-vrdivc-lasx-u8.c
++  src/f32-vbinary/gen/f32-vrsubc-lasx-u8.c
++  src/f32-vbinary/gen/f32-vsqrdiff-lasx-u8.c
++  src/f32-vbinary/gen/f32-vsqrdiffc-lasx-u8.c
++  src/f32-vbinary/gen/f32-vsub-lasx-u8.c
++  src/f32-vbinary/gen/f32-vsubc-lasx-u8.c
++  src/f32-vclamp/gen/f32-vclamp-lasx.c
++  src/f32-vunary/gen/f32-vabs-lasx.c
++  src/f32-vunary/gen/f32-vneg-lasx.c
++  src/f32-vunary/gen/f32-vsqr-lasx.c)
++
++SET(NON_PROD_LASX_MICROKERNEL_SRCS)
++
++SET(ALL_LASX_MICROKERNEL_SRCS ${PROD_LASX_MICROKERNEL_SRCS} + ${NON_PROD_LASX_MICROKERNEL_SRCS})
+diff --git a/cmake/gen/lsx_microkernels.cmake b/cmake/gen/lsx_microkernels.cmake
+new file mode 100644
+index 0000000000..80ee0d9535
+--- /dev/null
++++ b/cmake/gen/lsx_microkernels.cmake
+@@ -0,0 +1,32 @@
++# Copyright 2022 Google LLC
++#
++# This source code is licensed under the BSD-style license found in the
++# LICENSE file in the root directory of this source tree.
++#
++# Description: microkernel filename lists for lsx
++#
++# Auto-generated file. Do not edit!
++#   Generator: tools/update-microkernels.py
++
++
++SET(PROD_LSX_MICROKERNEL_SRCS
++  src/f32-vbinary/gen/f32-vadd-lsx-u4.c
++  src/f32-vbinary/gen/f32-vaddc-lsx-u4.c
++  src/f32-vbinary/gen/f32-vdiv-lsx-u4.c
++  src/f32-vbinary/gen/f32-vdivc-lsx-u4.c
++  src/f32-vbinary/gen/f32-vmul-lsx-u4.c
++  src/f32-vbinary/gen/f32-vmulc-lsx-u4.c
++  src/f32-vbinary/gen/f32-vrdivc-lsx-u4.c
++  src/f32-vbinary/gen/f32-vrsubc-lsx-u4.c
++  src/f32-vbinary/gen/f32-vsqrdiff-lsx-u4.c
++  src/f32-vbinary/gen/f32-vsqrdiffc-lsx-u4.c
++  src/f32-vbinary/gen/f32-vsub-lsx-u4.c
++  src/f32-vbinary/gen/f32-vsubc-lsx-u4.c
++  src/f32-vclamp/gen/f32-vclamp-lsx.c
++  src/f32-vunary/gen/f32-vabs-lsx.c
++  src/f32-vunary/gen/f32-vneg-lsx.c
++  src/f32-vunary/gen/f32-vsqr-lsx.c)
++
++SET(NON_PROD_LSX_MICROKERNEL_SRCS)
++
++SET(ALL_LSX_MICROKERNEL_SRCS ${PROD_LSX_MICROKERNEL_SRCS} + ${NON_PROD_LSX_MICROKERNEL_SRCS})
+diff --git a/cmake/gen/microkernels.cmake b/cmake/gen/microkernels.cmake
+index 6c42bc3634..4f8ed6b033 100644
+--- a/cmake/gen/microkernels.cmake
++++ b/cmake/gen/microkernels.cmake
+@@ -30,6 +30,8 @@ INCLUDE(cmake/gen/fma3_microkernels.cmake)
+ INCLUDE(cmake/gen/fp16arith_microkernels.cmake)
+ INCLUDE(cmake/gen/hexagon_microkernels.cmake)
+ INCLUDE(cmake/gen/hvx_microkernels.cmake)
++INCLUDE(cmake/gen/lasx_microkernels.cmake)
++INCLUDE(cmake/gen/lsx_microkernels.cmake)
+ INCLUDE(cmake/gen/neon_microkernels.cmake)
+ INCLUDE(cmake/gen/neon_aarch64_microkernels.cmake)
+ INCLUDE(cmake/gen/neonbf16_microkernels.cmake)
+diff --git a/gen/lasx_microkernels.bzl b/gen/lasx_microkernels.bzl
+new file mode 100644
+index 0000000000..fd16b5603c
+--- /dev/null
++++ b/gen/lasx_microkernels.bzl
+@@ -0,0 +1,30 @@
++"""
++Microkernel filenames lists for lasx.
++
++Auto-generated file. Do not edit!
++  Generator: tools/update-microkernels.py
++"""
++
++PROD_LASX_MICROKERNEL_SRCS = [
++    "src/f32-vbinary/gen/f32-vadd-lasx-u8.c",
++    "src/f32-vbinary/gen/f32-vaddc-lasx-u8.c",
++    "src/f32-vbinary/gen/f32-vdiv-lasx-u8.c",
++    "src/f32-vbinary/gen/f32-vdivc-lasx-u8.c",
++    "src/f32-vbinary/gen/f32-vmul-lasx-u8.c",
++    "src/f32-vbinary/gen/f32-vmulc-lasx-u8.c",
++    "src/f32-vbinary/gen/f32-vrdivc-lasx-u8.c",
++    "src/f32-vbinary/gen/f32-vrsubc-lasx-u8.c",
++    "src/f32-vbinary/gen/f32-vsqrdiff-lasx-u8.c",
++    "src/f32-vbinary/gen/f32-vsqrdiffc-lasx-u8.c",
++    "src/f32-vbinary/gen/f32-vsub-lasx-u8.c",
++    "src/f32-vbinary/gen/f32-vsubc-lasx-u8.c",
++    "src/f32-vclamp/gen/f32-vclamp-lasx.c",
++    "src/f32-vunary/gen/f32-vabs-lasx.c",
++    "src/f32-vunary/gen/f32-vneg-lasx.c",
++    "src/f32-vunary/gen/f32-vsqr-lasx.c",
++]
++
++NON_PROD_LASX_MICROKERNEL_SRCS = [
++]
++
++ALL_LASX_MICROKERNEL_SRCS = PROD_LASX_MICROKERNEL_SRCS + NON_PROD_LASX_MICROKERNEL_SRCS
+diff --git a/gen/lsx_microkernels.bzl b/gen/lsx_microkernels.bzl
+new file mode 100644
+index 0000000000..5a9173db5a
+--- /dev/null
++++ b/gen/lsx_microkernels.bzl
+@@ -0,0 +1,30 @@
++"""
++Microkernel filenames lists for lsx.
++
++Auto-generated file. Do not edit!
++  Generator: tools/update-microkernels.py
++"""
++
++PROD_LSX_MICROKERNEL_SRCS = [
++    "src/f32-vbinary/gen/f32-vadd-lsx-u4.c",
++    "src/f32-vbinary/gen/f32-vaddc-lsx-u4.c",
++    "src/f32-vbinary/gen/f32-vdiv-lsx-u4.c",
++    "src/f32-vbinary/gen/f32-vdivc-lsx-u4.c",
++    "src/f32-vbinary/gen/f32-vmul-lsx-u4.c",
++    "src/f32-vbinary/gen/f32-vmulc-lsx-u4.c",
++    "src/f32-vbinary/gen/f32-vrdivc-lsx-u4.c",
++    "src/f32-vbinary/gen/f32-vrsubc-lsx-u4.c",
++    "src/f32-vbinary/gen/f32-vsqrdiff-lsx-u4.c",
++    "src/f32-vbinary/gen/f32-vsqrdiffc-lsx-u4.c",
++    "src/f32-vbinary/gen/f32-vsub-lsx-u4.c",
++    "src/f32-vbinary/gen/f32-vsubc-lsx-u4.c",
++    "src/f32-vclamp/gen/f32-vclamp-lsx.c",
++    "src/f32-vunary/gen/f32-vabs-lsx.c",
++    "src/f32-vunary/gen/f32-vneg-lsx.c",
++    "src/f32-vunary/gen/f32-vsqr-lsx.c",
++]
++
++NON_PROD_LSX_MICROKERNEL_SRCS = [
++]
++
++ALL_LSX_MICROKERNEL_SRCS = PROD_LSX_MICROKERNEL_SRCS + NON_PROD_LSX_MICROKERNEL_SRCS
+diff --git a/gen/microkernels.bzl b/gen/microkernels.bzl
+index 988614c498..60daf458df 100644
+--- a/gen/microkernels.bzl
++++ b/gen/microkernels.bzl
+@@ -27,6 +27,8 @@ load("fma3_microkernels.bzl", _ALL_FMA3_MICROKERNEL_SRCS = "ALL_FMA3_MICROKERNEL
+ load("fp16arith_microkernels.bzl", _ALL_FP16ARITH_MICROKERNEL_SRCS = "ALL_FP16ARITH_MICROKERNEL_SRCS", _NON_PROD_FP16ARITH_MICROKERNEL_SRCS = "NON_PROD_FP16ARITH_MICROKERNEL_SRCS", _PROD_FP16ARITH_MICROKERNEL_SRCS = "PROD_FP16ARITH_MICROKERNEL_SRCS")
+ load("hexagon_microkernels.bzl", _ALL_HEXAGON_MICROKERNEL_SRCS = "ALL_HEXAGON_MICROKERNEL_SRCS", _NON_PROD_HEXAGON_MICROKERNEL_SRCS = "NON_PROD_HEXAGON_MICROKERNEL_SRCS", _PROD_HEXAGON_MICROKERNEL_SRCS = "PROD_HEXAGON_MICROKERNEL_SRCS")
+ load("hvx_microkernels.bzl", _ALL_HVX_MICROKERNEL_SRCS = "ALL_HVX_MICROKERNEL_SRCS", _NON_PROD_HVX_MICROKERNEL_SRCS = "NON_PROD_HVX_MICROKERNEL_SRCS", _PROD_HVX_MICROKERNEL_SRCS = "PROD_HVX_MICROKERNEL_SRCS")
++load("lasx_microkernels.bzl", _ALL_LASX_MICROKERNEL_SRCS = "ALL_LASX_MICROKERNEL_SRCS", _NON_PROD_LASX_MICROKERNEL_SRCS = "NON_PROD_LASX_MICROKERNEL_SRCS", _PROD_LASX_MICROKERNEL_SRCS = "PROD_LASX_MICROKERNEL_SRCS")
++load("lsx_microkernels.bzl", _ALL_LSX_MICROKERNEL_SRCS = "ALL_LSX_MICROKERNEL_SRCS", _NON_PROD_LSX_MICROKERNEL_SRCS = "NON_PROD_LSX_MICROKERNEL_SRCS", _PROD_LSX_MICROKERNEL_SRCS = "PROD_LSX_MICROKERNEL_SRCS")
+ load("neon_aarch64_microkernels.bzl", _ALL_NEON_AARCH64_MICROKERNEL_SRCS = "ALL_NEON_AARCH64_MICROKERNEL_SRCS", _NON_PROD_NEON_AARCH64_MICROKERNEL_SRCS = "NON_PROD_NEON_AARCH64_MICROKERNEL_SRCS", _PROD_NEON_AARCH64_MICROKERNEL_SRCS = "PROD_NEON_AARCH64_MICROKERNEL_SRCS")
+ load("neon_microkernels.bzl", _ALL_NEON_MICROKERNEL_SRCS = "ALL_NEON_MICROKERNEL_SRCS", _NON_PROD_NEON_MICROKERNEL_SRCS = "NON_PROD_NEON_MICROKERNEL_SRCS", _PROD_NEON_MICROKERNEL_SRCS = "PROD_NEON_MICROKERNEL_SRCS")
+ load("neonbf16_microkernels.bzl", _ALL_NEONBF16_MICROKERNEL_SRCS = "ALL_NEONBF16_MICROKERNEL_SRCS", _NON_PROD_NEONBF16_MICROKERNEL_SRCS = "NON_PROD_NEONBF16_MICROKERNEL_SRCS", _PROD_NEONBF16_MICROKERNEL_SRCS = "PROD_NEONBF16_MICROKERNEL_SRCS")
+@@ -78,6 +80,8 @@ ALL_FMA3_MICROKERNEL_SRCS = _ALL_FMA3_MICROKERNEL_SRCS
+ ALL_FP16ARITH_MICROKERNEL_SRCS = _ALL_FP16ARITH_MICROKERNEL_SRCS
+ ALL_HEXAGON_MICROKERNEL_SRCS = _ALL_HEXAGON_MICROKERNEL_SRCS
+ ALL_HVX_MICROKERNEL_SRCS = _ALL_HVX_MICROKERNEL_SRCS
++ALL_LASX_MICROKERNEL_SRCS = _ALL_LASX_MICROKERNEL_SRCS
++ALL_LSX_MICROKERNEL_SRCS = _ALL_LSX_MICROKERNEL_SRCS
+ ALL_NEONBF16_MICROKERNEL_SRCS = _ALL_NEONBF16_MICROKERNEL_SRCS
+ ALL_NEONDOTFP16ARITH_MICROKERNEL_SRCS = _ALL_NEONDOTFP16ARITH_MICROKERNEL_SRCS
+ ALL_NEONDOT_AARCH64_MICROKERNEL_SRCS = _ALL_NEONDOT_AARCH64_MICROKERNEL_SRCS
+@@ -125,6 +129,8 @@ NON_PROD_FMA3_MICROKERNEL_SRCS = _NON_PROD_FMA3_MICROKERNEL_SRCS
+ NON_PROD_FP16ARITH_MICROKERNEL_SRCS = _NON_PROD_FP16ARITH_MICROKERNEL_SRCS
+ NON_PROD_HEXAGON_MICROKERNEL_SRCS = _NON_PROD_HEXAGON_MICROKERNEL_SRCS
+ NON_PROD_HVX_MICROKERNEL_SRCS = _NON_PROD_HVX_MICROKERNEL_SRCS
++NON_PROD_LASX_MICROKERNEL_SRCS = _NON_PROD_LASX_MICROKERNEL_SRCS
++NON_PROD_LSX_MICROKERNEL_SRCS = _NON_PROD_LSX_MICROKERNEL_SRCS
+ NON_PROD_NEONBF16_MICROKERNEL_SRCS = _NON_PROD_NEONBF16_MICROKERNEL_SRCS
+ NON_PROD_NEONDOTFP16ARITH_MICROKERNEL_SRCS = _NON_PROD_NEONDOTFP16ARITH_MICROKERNEL_SRCS
+ NON_PROD_NEONDOT_AARCH64_MICROKERNEL_SRCS = _NON_PROD_NEONDOT_AARCH64_MICROKERNEL_SRCS
+@@ -175,6 +181,8 @@ PROD_FMA3_MICROKERNEL_SRCS = _PROD_FMA3_MICROKERNEL_SRCS
+ PROD_FP16ARITH_MICROKERNEL_SRCS = _PROD_FP16ARITH_MICROKERNEL_SRCS
+ PROD_HEXAGON_MICROKERNEL_SRCS = _PROD_HEXAGON_MICROKERNEL_SRCS
+ PROD_HVX_MICROKERNEL_SRCS = _PROD_HVX_MICROKERNEL_SRCS
++PROD_LASX_MICROKERNEL_SRCS = _PROD_LASX_MICROKERNEL_SRCS
++PROD_LSX_MICROKERNEL_SRCS = _PROD_LSX_MICROKERNEL_SRCS
+ PROD_NEONBF16_MICROKERNEL_SRCS = _PROD_NEONBF16_MICROKERNEL_SRCS
+ PROD_NEONDOTFP16ARITH_MICROKERNEL_SRCS = _PROD_NEONDOTFP16ARITH_MICROKERNEL_SRCS
+ PROD_NEONDOT_AARCH64_MICROKERNEL_SRCS = _PROD_NEONDOT_AARCH64_MICROKERNEL_SRCS
+@@ -228,6 +236,8 @@ PROD_C_SRCS_FOR_ARCH = {
+     "fp16arith": PROD_FP16ARITH_MICROKERNEL_SRCS,
+     "hexagon": PROD_HEXAGON_MICROKERNEL_SRCS,
+     "hvx": PROD_HVX_MICROKERNEL_SRCS,
++    "lasx": PROD_LASX_MICROKERNEL_SRCS,
++    "lsx": PROD_LSX_MICROKERNEL_SRCS,
+     "neon_aarch64": PROD_NEON_AARCH64_MICROKERNEL_SRCS,
+     "neon": PROD_NEON_MICROKERNEL_SRCS,
+     "neonbf16": PROD_NEONBF16_MICROKERNEL_SRCS,
+@@ -276,6 +286,8 @@ NON_PROD_C_SRCS_FOR_ARCH = {
+     "fp16arith": NON_PROD_FP16ARITH_MICROKERNEL_SRCS,
+     "hexagon": NON_PROD_HEXAGON_MICROKERNEL_SRCS,
+     "hvx": NON_PROD_HVX_MICROKERNEL_SRCS,
++    "lasx": NON_PROD_LASX_MICROKERNEL_SRCS,
++    "lsx": NON_PROD_LSX_MICROKERNEL_SRCS,
+     "neon_aarch64": NON_PROD_NEON_AARCH64_MICROKERNEL_SRCS,
+     "neon": NON_PROD_NEON_MICROKERNEL_SRCS,
+     "neonbf16": NON_PROD_NEONBF16_MICROKERNEL_SRCS,
+diff --git a/scripts/generate-f32-vbinary.sh b/scripts/generate-f32-vbinary.sh
+index bb4557a552..2338fee2e2 100755
+--- a/scripts/generate-f32-vbinary.sh
++++ b/scripts/generate-f32-vbinary.sh
+@@ -483,4 +483,30 @@ tools/xngen src/f32-vbinary/vopc-rvv.c.in -D OP=SQRDIFF  -D LMUL=8 -D -o src/f32
+ tools/xngen src/f32-vbinary/vopc-rvv.c.in -D OP=SUB      -D LMUL=4 -D -o src/f32-vbinary/gen/f32-vsubc-rvv-u4v.c &
+ tools/xngen src/f32-vbinary/vopc-rvv.c.in -D OP=SUB      -D LMUL=8 -D -o src/f32-vbinary/gen/f32-vsubc-rvv-u8v.c &
+ 
++
++tools/xngen src/f32-vbinary/vop-loongarch.c.in -D OP=ADD -D ISA=lsx -D CONST=0 -o src/f32-vbinary/gen/f32-vadd-lsx-u4.c &
++tools/xngen src/f32-vbinary/vop-loongarch.c.in -D OP=SUB -D ISA=lsx -D CONST=0 -o src/f32-vbinary/gen/f32-vsub-lsx-u4.c &
++tools/xngen src/f32-vbinary/vop-loongarch.c.in -D OP=MUL -D ISA=lsx -D CONST=0 -o src/f32-vbinary/gen/f32-vmul-lsx-u4.c &
++tools/xngen src/f32-vbinary/vop-loongarch.c.in -D OP=DIV -D ISA=lsx -D CONST=0 -o src/f32-vbinary/gen/f32-vdiv-lsx-u4.c &
++tools/xngen src/f32-vbinary/vop-loongarch.c.in -D OP=SQRDIFF -D ISA=lsx -D CONST=0 -o src/f32-vbinary/gen/f32-vsqrdiff-lsx-u4.c &
++tools/xngen src/f32-vbinary/vop-loongarch.c.in -D OP=ADD -D ISA=lsx -D CONST=1 -o src/f32-vbinary/gen/f32-vaddc-lsx-u4.c &
++tools/xngen src/f32-vbinary/vop-loongarch.c.in -D OP=SUB -D ISA=lsx -D CONST=1 -o src/f32-vbinary/gen/f32-vsubc-lsx-u4.c &
++tools/xngen src/f32-vbinary/vop-loongarch.c.in -D OP=MUL -D ISA=lsx -D CONST=1 -o src/f32-vbinary/gen/f32-vmulc-lsx-u4.c &
++tools/xngen src/f32-vbinary/vop-loongarch.c.in -D OP=DIV -D ISA=lsx -D CONST=1 -o src/f32-vbinary/gen/f32-vdivc-lsx-u4.c &
++tools/xngen src/f32-vbinary/vop-loongarch.c.in -D OP=SQRDIFF -D ISA=lsx -D CONST=1 -o src/f32-vbinary/gen/f32-vsqrdiffc-lsx-u4.c &
++tools/xngen src/f32-vbinary/vop-loongarch.c.in -D OP=RSUB -D ISA=lsx -D CONST=1 -o src/f32-vbinary/gen/f32-vrsubc-lsx-u4.c &
++tools/xngen src/f32-vbinary/vop-loongarch.c.in -D OP=RDIV -D ISA=lsx -D CONST=1 -o src/f32-vbinary/gen/f32-vrdivc-lsx-u4.c &
++tools/xngen src/f32-vbinary/vop-loongarch.c.in -D OP=ADD -D ISA=lasx -D CONST=0 -o src/f32-vbinary/gen/f32-vadd-lasx-u8.c &
++tools/xngen src/f32-vbinary/vop-loongarch.c.in -D OP=SUB -D ISA=lasx -D CONST=0 -o src/f32-vbinary/gen/f32-vsub-lasx-u8.c &
++tools/xngen src/f32-vbinary/vop-loongarch.c.in -D OP=MUL -D ISA=lasx -D CONST=0 -o src/f32-vbinary/gen/f32-vmul-lasx-u8.c &
++tools/xngen src/f32-vbinary/vop-loongarch.c.in -D OP=DIV -D ISA=lasx -D CONST=0 -o src/f32-vbinary/gen/f32-vdiv-lasx-u8.c &
++tools/xngen src/f32-vbinary/vop-loongarch.c.in -D OP=SQRDIFF -D ISA=lasx -D CONST=0 -o src/f32-vbinary/gen/f32-vsqrdiff-lasx-u8.c &
++tools/xngen src/f32-vbinary/vop-loongarch.c.in -D OP=ADD -D ISA=lasx -D CONST=1 -o src/f32-vbinary/gen/f32-vaddc-lasx-u8.c &
++tools/xngen src/f32-vbinary/vop-loongarch.c.in -D OP=SUB -D ISA=lasx -D CONST=1 -o src/f32-vbinary/gen/f32-vsubc-lasx-u8.c &
++tools/xngen src/f32-vbinary/vop-loongarch.c.in -D OP=MUL -D ISA=lasx -D CONST=1 -o src/f32-vbinary/gen/f32-vmulc-lasx-u8.c &
++tools/xngen src/f32-vbinary/vop-loongarch.c.in -D OP=DIV -D ISA=lasx -D CONST=1 -o src/f32-vbinary/gen/f32-vdivc-lasx-u8.c &
++tools/xngen src/f32-vbinary/vop-loongarch.c.in -D OP=SQRDIFF -D ISA=lasx -D CONST=1 -o src/f32-vbinary/gen/f32-vsqrdiffc-lasx-u8.c &
++tools/xngen src/f32-vbinary/vop-loongarch.c.in -D OP=RSUB -D ISA=lasx -D CONST=1 -o src/f32-vbinary/gen/f32-vrsubc-lasx-u8.c &
++tools/xngen src/f32-vbinary/vop-loongarch.c.in -D OP=RDIV -D ISA=lasx -D CONST=1 -o src/f32-vbinary/gen/f32-vrdivc-lasx-u8.c &
++
+ wait
+diff --git a/scripts/generate-f32-vclamp.sh b/scripts/generate-f32-vclamp.sh
+index 0ec342f760..b19e70530c 100755
+--- a/scripts/generate-f32-vclamp.sh
++++ b/scripts/generate-f32-vclamp.sh
+@@ -45,4 +45,8 @@ tools/xngen src/f32-vclamp/avx.c.in -D BATCH_TILE=16 -o src/f32-vclamp/gen/f32-v
+ tools/xngen src/f32-vclamp/avx512f.c.in -D BATCH_TILE=16 -o src/f32-vclamp/gen/f32-vclamp-avx512f-u16.c &
+ tools/xngen src/f32-vclamp/avx512f.c.in -D BATCH_TILE=32 -o src/f32-vclamp/gen/f32-vclamp-avx512f-u32.c &
+ 
++################################## LoongArch ##################################
++tools/xngen src/f32-vclamp/simd.c.in -D ARCH=lsx -D BATCH_TILES="4,8,12" -o src/f32-vclamp/gen/f32-vclamp-lsx.c &
++tools/xngen src/f32-vclamp/simd.c.in -D ARCH=lasx -D BATCH_TILES="8,16,24" -o src/f32-vclamp/gen/f32-vclamp-lasx.c &
++
+ wait
+diff --git a/scripts/generate-f32-vunary.sh b/scripts/generate-f32-vunary.sh
+index 8eaf7aa42b..f3a690e3e6 100755
+--- a/scripts/generate-f32-vunary.sh
++++ b/scripts/generate-f32-vunary.sh
+@@ -45,6 +45,14 @@ tools/xngen src/f32-vunary/simd.c.in -D OP=ABS -D ARCH=neon -D BATCH_TILES="4,8,
+ tools/xngen src/f32-vunary/simd.c.in -D OP=NEG -D ARCH=neon -D BATCH_TILES="4,8,12" -o src/f32-vunary/gen/f32-vneg-neon.c
+ tools/xngen src/f32-vunary/simd.c.in -D OP=SQR -D ARCH=neon -D BATCH_TILES="4,8,12" -o src/f32-vunary/gen/f32-vsqr-neon.c
+ 
++################################# LoongArch SIMD ###############################
++tools/xngen src/f32-vunary/simd.c.in -D OP=ABS -D ARCH=lsx -D BATCH_TILES="4,8,12" -o src/f32-vunary/gen/f32-vabs-lsx.c
++tools/xngen src/f32-vunary/simd.c.in -D OP=NEG -D ARCH=lsx -D BATCH_TILES="4,8,12" -o src/f32-vunary/gen/f32-vneg-lsx.c
++tools/xngen src/f32-vunary/simd.c.in -D OP=SQR -D ARCH=lsx -D BATCH_TILES="4,8,12" -o src/f32-vunary/gen/f32-vsqr-lsx.c
++tools/xngen src/f32-vunary/simd.c.in -D OP=ABS -D ARCH=lasx -D BATCH_TILES="8,16,24" -o src/f32-vunary/gen/f32-vabs-lasx.c
++tools/xngen src/f32-vunary/simd.c.in -D OP=NEG -D ARCH=lasx -D BATCH_TILES="8,16,24" -o src/f32-vunary/gen/f32-vneg-lasx.c
++tools/xngen src/f32-vunary/simd.c.in -D OP=SQR -D ARCH=lasx -D BATCH_TILES="8,16,24" -o src/f32-vunary/gen/f32-vsqr-lasx.c
++
+ ################################## WAsm SIMD ##################################
+ tools/xngen src/f32-vunary/simd.c.in -D OP=ABS -D ARCH=wasmsimd -D BATCH_TILES="4,8,12" -o src/f32-vunary/gen/f32-vabs-wasmsimd.c
+ tools/xngen src/f32-vunary/simd.c.in -D OP=NEG -D ARCH=wasmsimd -D BATCH_TILES="4,8,12" -o src/f32-vunary/gen/f32-vneg-wasmsimd.c
+diff --git a/src/configs/binary-elementwise-config.c b/src/configs/binary-elementwise-config.c
+index e4904cd330..a3bc03d1fa 100644
+--- a/src/configs/binary-elementwise-config.c
++++ b/src/configs/binary-elementwise-config.c
+@@ -431,6 +431,31 @@ static void init_f32_vadd_config(void) {
+     f32_vadd_config.opc_ukernel = (xnn_vbinary_ukernel_fn) xnn_f32_vaddc_ukernel__rvv_u8v;
+     f32_vadd_config.ropc_ukernel = (xnn_vbinary_ukernel_fn) xnn_f32_vaddc_ukernel__rvv_u8v;
+     f32_vadd_config.element_tile = hardware_config->vlenb * 2;  // VLENB * (8 / sizeof(float))
++  #elif XNN_ARCH_LOONGARCH
++    const struct xnn_hardware_config* hardware_config = xnn_init_hardware_config();
++    assert(hardware_config != NULL);
++    #if XNN_ENABLE_LOONGARCH_ASX
++      if (hardware_config->use_loongarch_asx) {
++        f32_vadd_config.op_ukernel = (xnn_vbinary_ukernel_fn) xnn_f32_vadd_ukernel__lasx_u8;
++        f32_vadd_config.opc_ukernel = (xnn_vbinary_ukernel_fn) xnn_f32_vaddc_ukernel__lasx_u8;
++        f32_vadd_config.ropc_ukernel = (xnn_vbinary_ukernel_fn) xnn_f32_vaddc_ukernel__lasx_u8;
++        f32_vadd_config.element_tile = 8;
++        return;
++      }
++    #endif
++    #if XNN_ENABLE_LOONGARCH_SX
++      if (hardware_config->use_loongarch_sx) {
++        f32_vadd_config.op_ukernel = (xnn_vbinary_ukernel_fn) xnn_f32_vadd_ukernel__lsx_u4;
++        f32_vadd_config.opc_ukernel = (xnn_vbinary_ukernel_fn) xnn_f32_vaddc_ukernel__lsx_u4;
++        f32_vadd_config.ropc_ukernel = (xnn_vbinary_ukernel_fn) xnn_f32_vaddc_ukernel__lsx_u4;
++        f32_vadd_config.element_tile = 4;
++        return;
++      }
++    #endif
++    f32_vadd_config.op_ukernel = (xnn_vbinary_ukernel_fn) xnn_f32_vadd_ukernel__scalar_u8;
++    f32_vadd_config.opc_ukernel = (xnn_vbinary_ukernel_fn) xnn_f32_vaddc_ukernel__scalar_u8;
++    f32_vadd_config.ropc_ukernel = (xnn_vbinary_ukernel_fn) xnn_f32_vaddc_ukernel__scalar_u8;
++    f32_vadd_config.element_tile = 8;
+   #else
+     f32_vadd_config.op_ukernel = (xnn_vbinary_ukernel_fn) xnn_f32_vadd_ukernel__scalar_u8;
+     f32_vadd_config.opc_ukernel = (xnn_vbinary_ukernel_fn) xnn_f32_vaddc_ukernel__scalar_u8;
+@@ -553,6 +578,31 @@ static void init_f32_vdiv_config(void) {
+     f32_vdiv_config.opc_ukernel = (xnn_vbinary_ukernel_fn) xnn_f32_vdivc_ukernel__rvv_u8v;
+     f32_vdiv_config.ropc_ukernel = (xnn_vbinary_ukernel_fn) xnn_f32_vrdivc_ukernel__rvv_u8v;
+     f32_vdiv_config.element_tile = hardware_config->vlenb * 2;  // VLENB * (8 / sizeof(float))
++  #elif XNN_ARCH_LOONGARCH
++    const struct xnn_hardware_config* hardware_config = xnn_init_hardware_config();
++    assert(hardware_config != NULL);
++    #if XNN_ENABLE_LOONGARCH_ASX
++      if (hardware_config->use_loongarch_asx) {
++        f32_vdiv_config.op_ukernel = (xnn_vbinary_ukernel_fn) xnn_f32_vdiv_ukernel__lasx_u8;
++        f32_vdiv_config.opc_ukernel = (xnn_vbinary_ukernel_fn) xnn_f32_vdivc_ukernel__lasx_u8;
++        f32_vdiv_config.ropc_ukernel = (xnn_vbinary_ukernel_fn) xnn_f32_vrdivc_ukernel__lasx_u8;
++        f32_vdiv_config.element_tile = 8;
++        return;
++      }
++    #endif
++    #if XNN_ENABLE_LOONGARCH_SX
++      if (hardware_config->use_loongarch_sx) {
++        f32_vdiv_config.op_ukernel = (xnn_vbinary_ukernel_fn) xnn_f32_vdiv_ukernel__lsx_u4;
++        f32_vdiv_config.opc_ukernel = (xnn_vbinary_ukernel_fn) xnn_f32_vdivc_ukernel__lsx_u4;
++        f32_vdiv_config.ropc_ukernel = (xnn_vbinary_ukernel_fn) xnn_f32_vrdivc_ukernel__lsx_u4;
++        f32_vdiv_config.element_tile = 4;
++        return;
++      }
++    #endif
++    f32_vdiv_config.op_ukernel = (xnn_vbinary_ukernel_fn) xnn_f32_vdiv_ukernel__scalar_u2;
++    f32_vdiv_config.opc_ukernel = (xnn_vbinary_ukernel_fn) xnn_f32_vdivc_ukernel__scalar_u2;
++    f32_vdiv_config.ropc_ukernel = (xnn_vbinary_ukernel_fn) xnn_f32_vrdivc_ukernel__scalar_u2;
++    f32_vdiv_config.element_tile = 2;
+   #else
+     f32_vdiv_config.op_ukernel = (xnn_vbinary_ukernel_fn) xnn_f32_vdiv_ukernel__scalar_u2;
+     f32_vdiv_config.opc_ukernel = (xnn_vbinary_ukernel_fn) xnn_f32_vdivc_ukernel__scalar_u2;
+@@ -769,6 +819,31 @@ static void init_f32_vmul_config(void) {
+     f32_vmul_config.opc_ukernel = (xnn_vbinary_ukernel_fn) xnn_f32_vmulc_ukernel__rvv_u8v;
+     f32_vmul_config.ropc_ukernel = (xnn_vbinary_ukernel_fn) xnn_f32_vmulc_ukernel__rvv_u8v;
+     f32_vmul_config.element_tile = hardware_config->vlenb * 2;  // VLENB * (8 / sizeof(float))
++  #elif XNN_ARCH_LOONGARCH
++    const struct xnn_hardware_config* hardware_config = xnn_init_hardware_config();
++    assert(hardware_config != NULL);
++    #if XNN_ENABLE_LOONGARCH_ASX
++      if (hardware_config->use_loongarch_asx) {
++        f32_vmul_config.op_ukernel = (xnn_vbinary_ukernel_fn) xnn_f32_vmul_ukernel__lasx_u8;
++        f32_vmul_config.opc_ukernel = (xnn_vbinary_ukernel_fn) xnn_f32_vmulc_ukernel__lasx_u8;
++        f32_vmul_config.ropc_ukernel = (xnn_vbinary_ukernel_fn) xnn_f32_vmulc_ukernel__lasx_u8;
++        f32_vmul_config.element_tile = 8;
++        return;
++      }
++    #endif
++    #if XNN_ENABLE_LOONGARCH_SX
++      if (hardware_config->use_loongarch_sx) {
++        f32_vmul_config.op_ukernel = (xnn_vbinary_ukernel_fn) xnn_f32_vmul_ukernel__lsx_u4;
++        f32_vmul_config.opc_ukernel = (xnn_vbinary_ukernel_fn) xnn_f32_vmulc_ukernel__lsx_u4;
++        f32_vmul_config.ropc_ukernel = (xnn_vbinary_ukernel_fn) xnn_f32_vmulc_ukernel__lsx_u4;
++        f32_vmul_config.element_tile = 4;
++        return;
++      }
++    #endif
++    f32_vmul_config.op_ukernel = (xnn_vbinary_ukernel_fn) xnn_f32_vmul_ukernel__scalar_u8;
++    f32_vmul_config.opc_ukernel = (xnn_vbinary_ukernel_fn) xnn_f32_vmulc_ukernel__scalar_u8;
++    f32_vmul_config.ropc_ukernel = (xnn_vbinary_ukernel_fn) xnn_f32_vmulc_ukernel__scalar_u8;
++    f32_vmul_config.element_tile = 8;
+   #else
+     f32_vmul_config.op_ukernel = (xnn_vbinary_ukernel_fn) xnn_f32_vmul_ukernel__scalar_u8;
+     f32_vmul_config.opc_ukernel = (xnn_vbinary_ukernel_fn) xnn_f32_vmulc_ukernel__scalar_u8;
+@@ -895,6 +970,31 @@ static void init_f32_vsub_config(void) {
+     f32_vsub_config.opc_ukernel = (xnn_vbinary_ukernel_fn) xnn_f32_vsubc_ukernel__rvv_u8v;
+     f32_vsub_config.ropc_ukernel = (xnn_vbinary_ukernel_fn) xnn_f32_vrsubc_ukernel__rvv_u8v;
+     f32_vsub_config.element_tile = hardware_config->vlenb * 2;  // VLENB * (8 / sizeof(float))
++  #elif XNN_ARCH_LOONGARCH
++    const struct xnn_hardware_config* hardware_config = xnn_init_hardware_config();
++    assert(hardware_config != NULL);
++    #if XNN_ENABLE_LOONGARCH_ASX
++      if (hardware_config->use_loongarch_asx) {
++        f32_vsub_config.op_ukernel = (xnn_vbinary_ukernel_fn) xnn_f32_vsub_ukernel__lasx_u8;
++        f32_vsub_config.opc_ukernel = (xnn_vbinary_ukernel_fn) xnn_f32_vsubc_ukernel__lasx_u8;
++        f32_vsub_config.ropc_ukernel = (xnn_vbinary_ukernel_fn) xnn_f32_vrsubc_ukernel__lasx_u8;
++        f32_vsub_config.element_tile = 8;
++        return;
++      }
++    #endif
++    #if XNN_ENABLE_LOONGARCH_SX
++      if (hardware_config->use_loongarch_sx) {
++        f32_vsub_config.op_ukernel = (xnn_vbinary_ukernel_fn) xnn_f32_vsub_ukernel__lsx_u4;
++        f32_vsub_config.opc_ukernel = (xnn_vbinary_ukernel_fn) xnn_f32_vsubc_ukernel__lsx_u4;
++        f32_vsub_config.ropc_ukernel = (xnn_vbinary_ukernel_fn) xnn_f32_vrsubc_ukernel__lsx_u4;
++        f32_vsub_config.element_tile = 4;
++        return;
++      }
++    #endif
++    f32_vsub_config.op_ukernel = (xnn_vbinary_ukernel_fn) xnn_f32_vsub_ukernel__scalar_u8;
++    f32_vsub_config.opc_ukernel = (xnn_vbinary_ukernel_fn) xnn_f32_vsubc_ukernel__scalar_u8;
++    f32_vsub_config.ropc_ukernel = (xnn_vbinary_ukernel_fn) xnn_f32_vrsubc_ukernel__scalar_u8;
++    f32_vsub_config.element_tile = 8;
+   #else
+     f32_vsub_config.op_ukernel = (xnn_vbinary_ukernel_fn) xnn_f32_vsub_ukernel__scalar_u8;
+     f32_vsub_config.opc_ukernel = (xnn_vbinary_ukernel_fn) xnn_f32_vsubc_ukernel__scalar_u8;
+@@ -956,6 +1056,31 @@ static void init_f32_vsqrdiff_config(void) {
+     f32_vsqrdiff_config.opc_ukernel = (xnn_vbinary_ukernel_fn) xnn_f32_vsqrdiffc_ukernel__rvv_u8v;
+     f32_vsqrdiff_config.ropc_ukernel = (xnn_vbinary_ukernel_fn) xnn_f32_vsqrdiffc_ukernel__rvv_u8v;
+     f32_vsqrdiff_config.element_tile = hardware_config->vlenb * 2;  // VLENB * (8 / sizeof(float))
++  #elif XNN_ARCH_LOONGARCH
++    const struct xnn_hardware_config* hardware_config = xnn_init_hardware_config();
++    assert(hardware_config != NULL);
++    #if XNN_ENABLE_LOONGARCH_ASX
++      if (hardware_config->use_loongarch_asx) {
++        f32_vsqrdiff_config.op_ukernel = (xnn_vbinary_ukernel_fn) xnn_f32_vsqrdiff_ukernel__lasx_u8;
++        f32_vsqrdiff_config.opc_ukernel = (xnn_vbinary_ukernel_fn) xnn_f32_vsqrdiffc_ukernel__lasx_u8;
++        f32_vsqrdiff_config.ropc_ukernel = (xnn_vbinary_ukernel_fn) xnn_f32_vsqrdiffc_ukernel__lasx_u8;
++        f32_vsqrdiff_config.element_tile = 8;
++        return;
++      }
++    #endif
++    #if XNN_ENABLE_LOONGARCH_SX
++      if (hardware_config->use_loongarch_sx) {
++        f32_vsqrdiff_config.op_ukernel = (xnn_vbinary_ukernel_fn) xnn_f32_vsqrdiff_ukernel__lsx_u4;
++        f32_vsqrdiff_config.opc_ukernel = (xnn_vbinary_ukernel_fn) xnn_f32_vsqrdiffc_ukernel__lsx_u4;
++        f32_vsqrdiff_config.ropc_ukernel = (xnn_vbinary_ukernel_fn) xnn_f32_vsqrdiffc_ukernel__lsx_u4;
++        f32_vsqrdiff_config.element_tile = 4;
++        return;
++      }
++    #endif
++    f32_vsqrdiff_config.op_ukernel = (xnn_vbinary_ukernel_fn) xnn_f32_vsqrdiff_ukernel__scalar_u8;
++    f32_vsqrdiff_config.opc_ukernel = (xnn_vbinary_ukernel_fn) xnn_f32_vsqrdiffc_ukernel__scalar_u8;
++    f32_vsqrdiff_config.ropc_ukernel = (xnn_vbinary_ukernel_fn) xnn_f32_vsqrdiffc_ukernel__scalar_u8;
++    f32_vsqrdiff_config.element_tile = 8;
+   #else
+     f32_vsqrdiff_config.op_ukernel = (xnn_vbinary_ukernel_fn) xnn_f32_vsqrdiff_ukernel__scalar_u8;
+     f32_vsqrdiff_config.opc_ukernel = (xnn_vbinary_ukernel_fn) xnn_f32_vsqrdiffc_ukernel__scalar_u8;
+diff --git a/src/configs/hardware-config.c b/src/configs/hardware-config.c
+index 3f9788f79f..7a0b14466b 100644
+--- a/src/configs/hardware-config.c
++++ b/src/configs/hardware-config.c
+@@ -25,6 +25,11 @@
+   #include <cpuinfo.h>
+ #endif  // XNN_ENABLE_CPUINFO
+ 
++#if XNN_ARCH_LOONGARCH
++  #include <sys/auxv.h>
++  #include <asm/hwcap.h>
++#endif
++
+ #if XNN_ARCH_RISCV
+   #include <sys/auxv.h>
+ 
+@@ -305,7 +310,17 @@ static void init_hardware_config(void) {
+     }
+   #endif  // XNN_ARCH_WASMRELAXEDSIMD
+ 
++  #if XNN_ARCH_LOONGARCH
++    const unsigned long hwcap_loongarch = getauxval(AT_HWCAP);
++    hardware_config.use_loongarch_sx = (hwcap_loongarch & HWCAP_LOONGARCH_LSX) != 0;
++    hardware_config.use_loongarch_asx = (hwcap_loongarch & HWCAP_LOONGARCH_LASX) != 0;
++  #endif
++
+   hardware_config.arch_flags = 0;
++  #if XNN_ARCH_LOONGARCH
++    if (hardware_config.use_loongarch_sx) hardware_config.arch_flags |= xnn_arch_loongarch_sx;
++    if (hardware_config.use_loongarch_asx) hardware_config.arch_flags |= xnn_arch_loongarch_asx;
++  #endif
+   #if XNN_ARCH_ARM
+     if (hardware_config.use_arm_v6) hardware_config.arch_flags |= xnn_arch_arm_v6;
+     if (hardware_config.use_arm_vfpv2) hardware_config.arch_flags |= xnn_arch_arm_vfpv2;
+diff --git a/src/configs/transpose-config.c b/src/configs/transpose-config.c
+index 50f94c152e..b379056be7 100644
+--- a/src/configs/transpose-config.c
++++ b/src/configs/transpose-config.c
+@@ -197,7 +197,7 @@ static void init_transpose_config(void) {
+       .const_size_ukernel = (xnn_transposec_ukernel_fn) xnn_x24_transposec_ukernel__1x2_scalar,
+       .tile_size = 32,
+     };
+-    #if XNN_ENABLE_RISCV_VECTOR
++    #if XNN_ARCH_RISCV && XNN_ENABLE_RISCV_VECTOR
+       const struct xnn_hardware_config* hardware_config = xnn_init_hardware_config();
+       assert(hardware_config != NULL);
+       if (hardware_config->vlenb >= 128) {
+diff --git a/src/configs/unary-elementwise-config.c b/src/configs/unary-elementwise-config.c
+index 496d7c3aba..ec1964bc2b 100644
+--- a/src/configs/unary-elementwise-config.c
++++ b/src/configs/unary-elementwise-config.c
+@@ -551,6 +551,22 @@ static void init_f32_abs_config(void) {
+     f32_abs_config.ukernel = (xnn_vunary_ukernel_fn) xnn_f32_vabs_ukernel__wasmsimd_u8;
+   #elif XNN_ARCH_WASM
+     f32_abs_config.ukernel = (xnn_vunary_ukernel_fn) xnn_f32_vabs_ukernel__scalar_u4;
++  #elif XNN_ARCH_LOONGARCH
++    const struct xnn_hardware_config* hardware_config = xnn_init_hardware_config();
++    assert(hardware_config != NULL);
++    #if XNN_ENABLE_LOONGARCH_ASX
++      if (hardware_config->use_loongarch_asx) {
++        f32_abs_config.ukernel = (xnn_vunary_ukernel_fn) xnn_f32_vabs_ukernel__lasx_u16;
++        return;
++      }
++    #endif
++    #if XNN_ENABLE_LOONGARCH_SX
++      if (hardware_config->use_loongarch_sx) {
++        f32_abs_config.ukernel = (xnn_vunary_ukernel_fn) xnn_f32_vabs_ukernel__lsx_u8;
++        return;
++      }
++    #endif
++    f32_abs_config.ukernel = (xnn_vunary_ukernel_fn) xnn_f32_vabs_ukernel__scalar_u4;
+   #elif XNN_ARCH_RISCV
+     f32_abs_config.ukernel = (xnn_vunary_ukernel_fn) xnn_f32_vabs_ukernel__scalar_u4;
+   #else
+@@ -588,6 +604,23 @@ static void init_f32_clamp_config(void) {
+       f32_clamp_config.ukernel = (xnn_vunary_ukernel_fn) xnn_f32_vclamp_ukernel__sse_u8;
+       f32_clamp_config.init = (xnn_init_unary_uparams_fn) xnn_init_f32_clamp_scalar_params;
+     }
++  #elif XNN_ARCH_LOONGARCH
++    const struct xnn_hardware_config* hardware_config = xnn_init_hardware_config();
++    assert(hardware_config != NULL);
++    #if XNN_ENABLE_LOONGARCH_ASX
++      if (hardware_config->use_loongarch_asx) {
++        f32_clamp_config.ukernel = (xnn_vunary_ukernel_fn) xnn_f32_vclamp_ukernel__lasx_u24;
++      } else
++    #endif
++    #if XNN_ENABLE_LOONGARCH_SX
++      if (hardware_config->use_loongarch_sx) {
++        f32_clamp_config.ukernel = (xnn_vunary_ukernel_fn) xnn_f32_vclamp_ukernel__lsx_u12;
++      } else
++    #endif
++    {
++      f32_clamp_config.ukernel = (xnn_vunary_ukernel_fn) xnn_f32_vclamp_ukernel__scalar_u4;
++    }
++    f32_clamp_config.init = (xnn_init_unary_uparams_fn) xnn_init_f32_clamp_scalar_params;
+   #elif XNN_ARCH_WASMSIMD || XNN_ARCH_WASMRELAXEDSIMD
+     const struct xnn_hardware_config* hardware_config = xnn_init_hardware_config();
+     assert(hardware_config != NULL);
+@@ -897,6 +930,22 @@ static void init_f32_neg_config(void) {
+     f32_neg_config.ukernel = (xnn_vunary_ukernel_fn) xnn_f32_vneg_ukernel__wasmsimd_u8;
+   #elif XNN_ARCH_WASM
+     f32_neg_config.ukernel = (xnn_vunary_ukernel_fn) xnn_f32_vneg_ukernel__scalar_u4;
++  #elif XNN_ARCH_LOONGARCH
++    const struct xnn_hardware_config* hardware_config = xnn_init_hardware_config();
++    assert(hardware_config != NULL);
++    #if XNN_ENABLE_LOONGARCH_ASX
++      if (hardware_config->use_loongarch_asx) {
++        f32_neg_config.ukernel = (xnn_vunary_ukernel_fn) xnn_f32_vneg_ukernel__lasx_u16;
++        return;
++      }
++    #endif
++    #if XNN_ENABLE_LOONGARCH_SX
++      if (hardware_config->use_loongarch_sx) {
++        f32_neg_config.ukernel = (xnn_vunary_ukernel_fn) xnn_f32_vneg_ukernel__lsx_u8;
++        return;
++      }
++    #endif
++    f32_neg_config.ukernel = (xnn_vunary_ukernel_fn) xnn_f32_vneg_ukernel__scalar_u4;
+   #elif XNN_ARCH_RISCV
+     f32_neg_config.ukernel = (xnn_vunary_ukernel_fn) xnn_f32_vneg_ukernel__scalar_u4;
+   #else
+@@ -1160,6 +1209,22 @@ static void init_f32_sqr_config(void) {
+     f32_sqr_config.ukernel = (xnn_vunary_ukernel_fn) xnn_f32_vsqr_ukernel__wasmsimd_u8;
+   #elif XNN_ARCH_WASM
+     f32_sqr_config.ukernel = (xnn_vunary_ukernel_fn) xnn_f32_vsqr_ukernel__scalar_u4;
++  #elif XNN_ARCH_LOONGARCH
++    const struct xnn_hardware_config* hardware_config = xnn_init_hardware_config();
++    assert(hardware_config != NULL);
++    #if XNN_ENABLE_LOONGARCH_ASX
++      if (hardware_config->use_loongarch_asx) {
++        f32_sqr_config.ukernel = (xnn_vunary_ukernel_fn) xnn_f32_vsqr_ukernel__lasx_u16;
++        return;
++      }
++    #endif
++    #if XNN_ENABLE_LOONGARCH_SX
++      if (hardware_config->use_loongarch_sx) {
++        f32_sqr_config.ukernel = (xnn_vunary_ukernel_fn) xnn_f32_vsqr_ukernel__lsx_u8;
++        return;
++      }
++    #endif
++    f32_sqr_config.ukernel = (xnn_vunary_ukernel_fn) xnn_f32_vsqr_ukernel__scalar_u4;
+   #elif XNN_ARCH_RISCV
+     f32_sqr_config.ukernel = (xnn_vunary_ukernel_fn) xnn_f32_vsqr_ukernel__scalar_u4;
+   #else
+diff --git a/src/f32-vabs/f32-vabs.h b/src/f32-vabs/f32-vabs.h
+index e48a91aa8f..35b925e43a 100644
+--- a/src/f32-vabs/f32-vabs.h
++++ b/src/f32-vabs/f32-vabs.h
+@@ -56,6 +56,18 @@ XNN_UKERNEL_WITH_PARAMS(0, xnn_f32_vabs_ukernel__wasmsimd_u8, 8, false, float, s
+ XNN_UKERNEL_WITH_PARAMS(0, xnn_f32_vabs_ukernel__wasmsimd_u12, 12, false, float, struct xnn_f32_default_params, NULL)
+ #endif  // XNN_ARCH_WASMSIMD || XNN_ARCH_WASMRELAXEDSIMD
+ 
++#if XNN_ARCH_LOONGARCH && XNN_ENABLE_LOONGARCH_SX
++XNN_UKERNEL_WITH_PARAMS(xnn_arch_loongarch_sx, xnn_f32_vabs_ukernel__lsx_u4, 4, false, float, struct xnn_f32_default_params, NULL)
++XNN_UKERNEL_WITH_PARAMS(xnn_arch_loongarch_sx, xnn_f32_vabs_ukernel__lsx_u8, 8, false, float, struct xnn_f32_default_params, NULL)
++XNN_UKERNEL_WITH_PARAMS(xnn_arch_loongarch_sx, xnn_f32_vabs_ukernel__lsx_u12, 12, false, float, struct xnn_f32_default_params, NULL)
++#endif
++
++#if XNN_ARCH_LOONGARCH && XNN_ENABLE_LOONGARCH_ASX
++XNN_UKERNEL_WITH_PARAMS(xnn_arch_loongarch_asx, xnn_f32_vabs_ukernel__lasx_u8, 8, false, float, struct xnn_f32_default_params, NULL)
++XNN_UKERNEL_WITH_PARAMS(xnn_arch_loongarch_asx, xnn_f32_vabs_ukernel__lasx_u16, 16, false, float, struct xnn_f32_default_params, NULL)
++XNN_UKERNEL_WITH_PARAMS(xnn_arch_loongarch_asx, xnn_f32_vabs_ukernel__lasx_u24, 24, false, float, struct xnn_f32_default_params, NULL)
++#endif
++
+ XNN_UKERNEL_WITH_PARAMS(0, xnn_f32_vabs_ukernel__scalar_u1, 1, false, float, struct xnn_f32_default_params, NULL)
+ XNN_UKERNEL_WITH_PARAMS(0, xnn_f32_vabs_ukernel__scalar_u2, 2, false, float, struct xnn_f32_default_params, NULL)
+ XNN_UKERNEL_WITH_PARAMS(0, xnn_f32_vabs_ukernel__scalar_u4, 4, false, float, struct xnn_f32_default_params, NULL)
+diff --git a/src/f32-vbinary/f32-vadd.h b/src/f32-vbinary/f32-vadd.h
+index edf8ba1080..5e4494a62a 100644
+--- a/src/f32-vbinary/f32-vadd.h
++++ b/src/f32-vbinary/f32-vadd.h
+@@ -57,6 +57,14 @@ XNN_UKERNEL_WITH_PARAMS(xnn_arch_hvx, xnn_f32_vadd_ukernel__hvx_u64, 64, false,
+ XNN_UKERNEL_WITH_PARAMS(xnn_arch_hvx, xnn_f32_vadd_ukernel__hvx_u128, 128, false, float, struct xnn_f32_default_params, ((xnn_init_f32_default_params_fn) NULL))
+ #endif  // XNN_ENABLE_HVX && (XNN_ARCH_HEXAGON)
+ 
++#if XNN_ARCH_LOONGARCH && XNN_ENABLE_LOONGARCH_SX
++XNN_UKERNEL_WITH_PARAMS(xnn_arch_loongarch_sx, xnn_f32_vadd_ukernel__lsx_u4, 4, false, float, struct xnn_f32_default_params, ((xnn_init_f32_default_params_fn) NULL))
++#endif
++
++#if XNN_ARCH_LOONGARCH && XNN_ENABLE_LOONGARCH_ASX
++XNN_UKERNEL_WITH_PARAMS(xnn_arch_loongarch_asx, xnn_f32_vadd_ukernel__lasx_u8, 8, false, float, struct xnn_f32_default_params, ((xnn_init_f32_default_params_fn) NULL))
++#endif
++
+ XNN_UKERNEL_WITH_PARAMS(0, xnn_f32_vadd_ukernel__scalar_u1, 1, false, float, struct xnn_f32_default_params, ((xnn_init_f32_default_params_fn) NULL))
+ XNN_UKERNEL_WITH_PARAMS(0, xnn_f32_vadd_ukernel__scalar_u2, 2, false, float, struct xnn_f32_default_params, ((xnn_init_f32_default_params_fn) NULL))
+ XNN_UKERNEL_WITH_PARAMS(0, xnn_f32_vadd_ukernel__scalar_u4, 4, false, float, struct xnn_f32_default_params, ((xnn_init_f32_default_params_fn) NULL))
+diff --git a/src/f32-vbinary/f32-vaddc.h b/src/f32-vbinary/f32-vaddc.h
+index bc6a89ef61..77bcac6464 100644
+--- a/src/f32-vbinary/f32-vaddc.h
++++ b/src/f32-vbinary/f32-vaddc.h
+@@ -57,6 +57,14 @@ XNN_UKERNEL_WITH_PARAMS(xnn_arch_hvx, xnn_f32_vaddc_ukernel__hvx_u64, 64, false,
+ XNN_UKERNEL_WITH_PARAMS(xnn_arch_hvx, xnn_f32_vaddc_ukernel__hvx_u128, 128, false, float, struct xnn_f32_default_params, ((xnn_init_f32_default_params_fn) NULL))
+ #endif  // XNN_ENABLE_HVX && (XNN_ARCH_HEXAGON)
+ 
++#if XNN_ARCH_LOONGARCH && XNN_ENABLE_LOONGARCH_SX
++XNN_UKERNEL_WITH_PARAMS(xnn_arch_loongarch_sx, xnn_f32_vaddc_ukernel__lsx_u4, 4, false, float, struct xnn_f32_default_params, ((xnn_init_f32_default_params_fn) NULL))
++#endif
++
++#if XNN_ARCH_LOONGARCH && XNN_ENABLE_LOONGARCH_ASX
++XNN_UKERNEL_WITH_PARAMS(xnn_arch_loongarch_asx, xnn_f32_vaddc_ukernel__lasx_u8, 8, false, float, struct xnn_f32_default_params, ((xnn_init_f32_default_params_fn) NULL))
++#endif
++
+ XNN_UKERNEL_WITH_PARAMS(0, xnn_f32_vaddc_ukernel__scalar_u1, 1, false, float, struct xnn_f32_default_params, ((xnn_init_f32_default_params_fn) NULL))
+ XNN_UKERNEL_WITH_PARAMS(0, xnn_f32_vaddc_ukernel__scalar_u2, 2, false, float, struct xnn_f32_default_params, ((xnn_init_f32_default_params_fn) NULL))
+ XNN_UKERNEL_WITH_PARAMS(0, xnn_f32_vaddc_ukernel__scalar_u4, 4, false, float, struct xnn_f32_default_params, ((xnn_init_f32_default_params_fn) NULL))
+diff --git a/src/f32-vbinary/f32-vdiv.h b/src/f32-vbinary/f32-vdiv.h
+index 4667ce6656..68538b04fd 100644
+--- a/src/f32-vbinary/f32-vdiv.h
++++ b/src/f32-vbinary/f32-vdiv.h
+@@ -51,6 +51,14 @@ XNN_UKERNEL_WITH_PARAMS(0, xnn_f32_vdiv_ukernel__wasm_u4, 4, false, float, struc
+ XNN_UKERNEL_WITH_PARAMS(0, xnn_f32_vdiv_ukernel__wasm_u8, 8, false, float, struct xnn_f32_default_params, ((xnn_init_f32_default_params_fn) NULL))
+ #endif  // XNN_ARCH_WASM || XNN_ARCH_WASMSIMD || XNN_ARCH_WASMRELAXEDSIMD
+ 
++#if XNN_ARCH_LOONGARCH && XNN_ENABLE_LOONGARCH_SX
++XNN_UKERNEL_WITH_PARAMS(xnn_arch_loongarch_sx, xnn_f32_vdiv_ukernel__lsx_u4, 4, false, float, struct xnn_f32_default_params, ((xnn_init_f32_default_params_fn) NULL))
++#endif
++
++#if XNN_ARCH_LOONGARCH && XNN_ENABLE_LOONGARCH_ASX
++XNN_UKERNEL_WITH_PARAMS(xnn_arch_loongarch_asx, xnn_f32_vdiv_ukernel__lasx_u8, 8, false, float, struct xnn_f32_default_params, ((xnn_init_f32_default_params_fn) NULL))
++#endif
++
+ XNN_UKERNEL_WITH_PARAMS(0, xnn_f32_vdiv_ukernel__scalar_u1, 1, false, float, struct xnn_f32_default_params, ((xnn_init_f32_default_params_fn) NULL))
+ XNN_UKERNEL_WITH_PARAMS(0, xnn_f32_vdiv_ukernel__scalar_u2, 2, false, float, struct xnn_f32_default_params, ((xnn_init_f32_default_params_fn) NULL))
+ XNN_UKERNEL_WITH_PARAMS(0, xnn_f32_vdiv_ukernel__scalar_u4, 4, false, float, struct xnn_f32_default_params, ((xnn_init_f32_default_params_fn) NULL))
+diff --git a/src/f32-vbinary/f32-vdivc.h b/src/f32-vbinary/f32-vdivc.h
+index 9a8d40f378..b57edae24c 100644
+--- a/src/f32-vbinary/f32-vdivc.h
++++ b/src/f32-vbinary/f32-vdivc.h
+@@ -51,6 +51,14 @@ XNN_UKERNEL_WITH_PARAMS(0, xnn_f32_vdivc_ukernel__wasm_u4, 4, false, float, stru
+ XNN_UKERNEL_WITH_PARAMS(0, xnn_f32_vdivc_ukernel__wasm_u8, 8, false, float, struct xnn_f32_default_params, ((xnn_init_f32_default_params_fn) NULL))
+ #endif  // XNN_ARCH_WASM || XNN_ARCH_WASMSIMD || XNN_ARCH_WASMRELAXEDSIMD
+ 
++#if XNN_ARCH_LOONGARCH && XNN_ENABLE_LOONGARCH_SX
++XNN_UKERNEL_WITH_PARAMS(xnn_arch_loongarch_sx, xnn_f32_vdivc_ukernel__lsx_u4, 4, false, float, struct xnn_f32_default_params, ((xnn_init_f32_default_params_fn) NULL))
++#endif
++
++#if XNN_ARCH_LOONGARCH && XNN_ENABLE_LOONGARCH_ASX
++XNN_UKERNEL_WITH_PARAMS(xnn_arch_loongarch_asx, xnn_f32_vdivc_ukernel__lasx_u8, 8, false, float, struct xnn_f32_default_params, ((xnn_init_f32_default_params_fn) NULL))
++#endif
++
+ XNN_UKERNEL_WITH_PARAMS(0, xnn_f32_vdivc_ukernel__scalar_u1, 1, false, float, struct xnn_f32_default_params, ((xnn_init_f32_default_params_fn) NULL))
+ XNN_UKERNEL_WITH_PARAMS(0, xnn_f32_vdivc_ukernel__scalar_u2, 2, false, float, struct xnn_f32_default_params, ((xnn_init_f32_default_params_fn) NULL))
+ XNN_UKERNEL_WITH_PARAMS(0, xnn_f32_vdivc_ukernel__scalar_u4, 4, false, float, struct xnn_f32_default_params, ((xnn_init_f32_default_params_fn) NULL))
+diff --git a/src/f32-vbinary/f32-vmul.h b/src/f32-vbinary/f32-vmul.h
+index 05090b8438..30b4786141 100644
+--- a/src/f32-vbinary/f32-vmul.h
++++ b/src/f32-vbinary/f32-vmul.h
+@@ -57,6 +57,14 @@ XNN_UKERNEL_WITH_PARAMS(xnn_arch_hvx, xnn_f32_vmul_ukernel__hvx_u64, 64, false,
+ XNN_UKERNEL_WITH_PARAMS(xnn_arch_hvx, xnn_f32_vmul_ukernel__hvx_u128, 128, false, float, struct xnn_f32_default_params, ((xnn_init_f32_default_params_fn) NULL))
+ #endif  // XNN_ENABLE_HVX && (XNN_ARCH_HEXAGON)
+ 
++#if XNN_ARCH_LOONGARCH && XNN_ENABLE_LOONGARCH_SX
++XNN_UKERNEL_WITH_PARAMS(xnn_arch_loongarch_sx, xnn_f32_vmul_ukernel__lsx_u4, 4, false, float, struct xnn_f32_default_params, ((xnn_init_f32_default_params_fn) NULL))
++#endif
++
++#if XNN_ARCH_LOONGARCH && XNN_ENABLE_LOONGARCH_ASX
++XNN_UKERNEL_WITH_PARAMS(xnn_arch_loongarch_asx, xnn_f32_vmul_ukernel__lasx_u8, 8, false, float, struct xnn_f32_default_params, ((xnn_init_f32_default_params_fn) NULL))
++#endif
++
+ XNN_UKERNEL_WITH_PARAMS(0, xnn_f32_vmul_ukernel__scalar_u1, 1, false, float, struct xnn_f32_default_params, ((xnn_init_f32_default_params_fn) NULL))
+ XNN_UKERNEL_WITH_PARAMS(0, xnn_f32_vmul_ukernel__scalar_u2, 2, false, float, struct xnn_f32_default_params, ((xnn_init_f32_default_params_fn) NULL))
+ XNN_UKERNEL_WITH_PARAMS(0, xnn_f32_vmul_ukernel__scalar_u4, 4, false, float, struct xnn_f32_default_params, ((xnn_init_f32_default_params_fn) NULL))
+diff --git a/src/f32-vbinary/f32-vmulc.h b/src/f32-vbinary/f32-vmulc.h
+index e1242b3327..507fd92d2f 100644
+--- a/src/f32-vbinary/f32-vmulc.h
++++ b/src/f32-vbinary/f32-vmulc.h
+@@ -57,6 +57,14 @@ XNN_UKERNEL_WITH_PARAMS(xnn_arch_hvx, xnn_f32_vmulc_ukernel__hvx_u64, 64, false,
+ XNN_UKERNEL_WITH_PARAMS(xnn_arch_hvx, xnn_f32_vmulc_ukernel__hvx_u128, 128, false, float, struct xnn_f32_default_params, ((xnn_init_f32_default_params_fn) NULL))
+ #endif  // XNN_ENABLE_HVX && (XNN_ARCH_HEXAGON)
+ 
++#if XNN_ARCH_LOONGARCH && XNN_ENABLE_LOONGARCH_SX
++XNN_UKERNEL_WITH_PARAMS(xnn_arch_loongarch_sx, xnn_f32_vmulc_ukernel__lsx_u4, 4, false, float, struct xnn_f32_default_params, ((xnn_init_f32_default_params_fn) NULL))
++#endif
++
++#if XNN_ARCH_LOONGARCH && XNN_ENABLE_LOONGARCH_ASX
++XNN_UKERNEL_WITH_PARAMS(xnn_arch_loongarch_asx, xnn_f32_vmulc_ukernel__lasx_u8, 8, false, float, struct xnn_f32_default_params, ((xnn_init_f32_default_params_fn) NULL))
++#endif
++
+ XNN_UKERNEL_WITH_PARAMS(0, xnn_f32_vmulc_ukernel__scalar_u1, 1, false, float, struct xnn_f32_default_params, ((xnn_init_f32_default_params_fn) NULL))
+ XNN_UKERNEL_WITH_PARAMS(0, xnn_f32_vmulc_ukernel__scalar_u2, 2, false, float, struct xnn_f32_default_params, ((xnn_init_f32_default_params_fn) NULL))
+ XNN_UKERNEL_WITH_PARAMS(0, xnn_f32_vmulc_ukernel__scalar_u4, 4, false, float, struct xnn_f32_default_params, ((xnn_init_f32_default_params_fn) NULL))
+diff --git a/src/f32-vbinary/f32-vrdivc.h b/src/f32-vbinary/f32-vrdivc.h
+index bf15c2a0f1..d1207dd070 100644
+--- a/src/f32-vbinary/f32-vrdivc.h
++++ b/src/f32-vbinary/f32-vrdivc.h
+@@ -51,6 +51,14 @@ XNN_UKERNEL_WITH_PARAMS(0, xnn_f32_vrdivc_ukernel__wasm_u4, 4, false, float, str
+ XNN_UKERNEL_WITH_PARAMS(0, xnn_f32_vrdivc_ukernel__wasm_u8, 8, false, float, struct xnn_f32_default_params, ((xnn_init_f32_default_params_fn) NULL))
+ #endif  // XNN_ARCH_WASM || XNN_ARCH_WASMSIMD || XNN_ARCH_WASMRELAXEDSIMD
+ 
++#if XNN_ARCH_LOONGARCH && XNN_ENABLE_LOONGARCH_SX
++XNN_UKERNEL_WITH_PARAMS(xnn_arch_loongarch_sx, xnn_f32_vrdivc_ukernel__lsx_u4, 4, false, float, struct xnn_f32_default_params, ((xnn_init_f32_default_params_fn) NULL))
++#endif
++
++#if XNN_ARCH_LOONGARCH && XNN_ENABLE_LOONGARCH_ASX
++XNN_UKERNEL_WITH_PARAMS(xnn_arch_loongarch_asx, xnn_f32_vrdivc_ukernel__lasx_u8, 8, false, float, struct xnn_f32_default_params, ((xnn_init_f32_default_params_fn) NULL))
++#endif
++
+ XNN_UKERNEL_WITH_PARAMS(0, xnn_f32_vrdivc_ukernel__scalar_u1, 1, false, float, struct xnn_f32_default_params, ((xnn_init_f32_default_params_fn) NULL))
+ XNN_UKERNEL_WITH_PARAMS(0, xnn_f32_vrdivc_ukernel__scalar_u2, 2, false, float, struct xnn_f32_default_params, ((xnn_init_f32_default_params_fn) NULL))
+ XNN_UKERNEL_WITH_PARAMS(0, xnn_f32_vrdivc_ukernel__scalar_u4, 4, false, float, struct xnn_f32_default_params, ((xnn_init_f32_default_params_fn) NULL))
+diff --git a/src/f32-vbinary/f32-vrsubc.h b/src/f32-vbinary/f32-vrsubc.h
+index 9c599ecd86..1542121d3e 100644
+--- a/src/f32-vbinary/f32-vrsubc.h
++++ b/src/f32-vbinary/f32-vrsubc.h
+@@ -57,6 +57,14 @@ XNN_UKERNEL_WITH_PARAMS(xnn_arch_hvx, xnn_f32_vrsubc_ukernel__hvx_u64, 64, false
+ XNN_UKERNEL_WITH_PARAMS(xnn_arch_hvx, xnn_f32_vrsubc_ukernel__hvx_u128, 128, false, float, struct xnn_f32_default_params, ((xnn_init_f32_default_params_fn) NULL))
+ #endif  // XNN_ENABLE_HVX && (XNN_ARCH_HEXAGON)
+ 
++#if XNN_ARCH_LOONGARCH && XNN_ENABLE_LOONGARCH_SX
++XNN_UKERNEL_WITH_PARAMS(xnn_arch_loongarch_sx, xnn_f32_vrsubc_ukernel__lsx_u4, 4, false, float, struct xnn_f32_default_params, ((xnn_init_f32_default_params_fn) NULL))
++#endif
++
++#if XNN_ARCH_LOONGARCH && XNN_ENABLE_LOONGARCH_ASX
++XNN_UKERNEL_WITH_PARAMS(xnn_arch_loongarch_asx, xnn_f32_vrsubc_ukernel__lasx_u8, 8, false, float, struct xnn_f32_default_params, ((xnn_init_f32_default_params_fn) NULL))
++#endif
++
+ XNN_UKERNEL_WITH_PARAMS(0, xnn_f32_vrsubc_ukernel__scalar_u1, 1, false, float, struct xnn_f32_default_params, ((xnn_init_f32_default_params_fn) NULL))
+ XNN_UKERNEL_WITH_PARAMS(0, xnn_f32_vrsubc_ukernel__scalar_u2, 2, false, float, struct xnn_f32_default_params, ((xnn_init_f32_default_params_fn) NULL))
+ XNN_UKERNEL_WITH_PARAMS(0, xnn_f32_vrsubc_ukernel__scalar_u4, 4, false, float, struct xnn_f32_default_params, ((xnn_init_f32_default_params_fn) NULL))
+diff --git a/src/f32-vbinary/f32-vsqrdiff.h b/src/f32-vbinary/f32-vsqrdiff.h
+index 5b3dc78de6..b3ff1777c9 100644
+--- a/src/f32-vbinary/f32-vsqrdiff.h
++++ b/src/f32-vbinary/f32-vsqrdiff.h
+@@ -50,6 +50,14 @@ XNN_UKERNEL_WITH_PARAMS(xnn_arch_hvx, xnn_f32_vsqrdiff_ukernel__hvx_u64, 64, fal
+ XNN_UKERNEL_WITH_PARAMS(xnn_arch_hvx, xnn_f32_vsqrdiff_ukernel__hvx_u128, 128, false, float, struct xnn_f32_default_params, ((xnn_init_f32_default_params_fn) NULL))
+ #endif  // XNN_ENABLE_HVX && (XNN_ARCH_HEXAGON)
+ 
++#if XNN_ARCH_LOONGARCH && XNN_ENABLE_LOONGARCH_SX
++XNN_UKERNEL_WITH_PARAMS(xnn_arch_loongarch_sx, xnn_f32_vsqrdiff_ukernel__lsx_u4, 4, false, float, struct xnn_f32_default_params, ((xnn_init_f32_default_params_fn) NULL))
++#endif
++
++#if XNN_ARCH_LOONGARCH && XNN_ENABLE_LOONGARCH_ASX
++XNN_UKERNEL_WITH_PARAMS(xnn_arch_loongarch_asx, xnn_f32_vsqrdiff_ukernel__lasx_u8, 8, false, float, struct xnn_f32_default_params, ((xnn_init_f32_default_params_fn) NULL))
++#endif
++
+ XNN_UKERNEL_WITH_PARAMS(0, xnn_f32_vsqrdiff_ukernel__scalar_u1, 1, false, float, struct xnn_f32_default_params, ((xnn_init_f32_default_params_fn) NULL))
+ XNN_UKERNEL_WITH_PARAMS(0, xnn_f32_vsqrdiff_ukernel__scalar_u2, 2, false, float, struct xnn_f32_default_params, ((xnn_init_f32_default_params_fn) NULL))
+ XNN_UKERNEL_WITH_PARAMS(0, xnn_f32_vsqrdiff_ukernel__scalar_u4, 4, false, float, struct xnn_f32_default_params, ((xnn_init_f32_default_params_fn) NULL))
+diff --git a/src/f32-vbinary/f32-vsqrdiffc.h b/src/f32-vbinary/f32-vsqrdiffc.h
+index 04bf92ae33..c09a20deaf 100644
+--- a/src/f32-vbinary/f32-vsqrdiffc.h
++++ b/src/f32-vbinary/f32-vsqrdiffc.h
+@@ -50,6 +50,14 @@ XNN_UKERNEL_WITH_PARAMS(xnn_arch_hvx, xnn_f32_vsqrdiffc_ukernel__hvx_u64, 64, fa
+ XNN_UKERNEL_WITH_PARAMS(xnn_arch_hvx, xnn_f32_vsqrdiffc_ukernel__hvx_u128, 128, false, float, struct xnn_f32_default_params, ((xnn_init_f32_default_params_fn) NULL))
+ #endif  // XNN_ENABLE_HVX && (XNN_ARCH_HEXAGON)
+ 
++#if XNN_ARCH_LOONGARCH && XNN_ENABLE_LOONGARCH_SX
++XNN_UKERNEL_WITH_PARAMS(xnn_arch_loongarch_sx, xnn_f32_vsqrdiffc_ukernel__lsx_u4, 4, false, float, struct xnn_f32_default_params, ((xnn_init_f32_default_params_fn) NULL))
++#endif
++
++#if XNN_ARCH_LOONGARCH && XNN_ENABLE_LOONGARCH_ASX
++XNN_UKERNEL_WITH_PARAMS(xnn_arch_loongarch_asx, xnn_f32_vsqrdiffc_ukernel__lasx_u8, 8, false, float, struct xnn_f32_default_params, ((xnn_init_f32_default_params_fn) NULL))
++#endif
++
+ XNN_UKERNEL_WITH_PARAMS(0, xnn_f32_vsqrdiffc_ukernel__scalar_u1, 1, false, float, struct xnn_f32_default_params, ((xnn_init_f32_default_params_fn) NULL))
+ XNN_UKERNEL_WITH_PARAMS(0, xnn_f32_vsqrdiffc_ukernel__scalar_u2, 2, false, float, struct xnn_f32_default_params, ((xnn_init_f32_default_params_fn) NULL))
+ XNN_UKERNEL_WITH_PARAMS(0, xnn_f32_vsqrdiffc_ukernel__scalar_u4, 4, false, float, struct xnn_f32_default_params, ((xnn_init_f32_default_params_fn) NULL))
+diff --git a/src/f32-vbinary/f32-vsub.h b/src/f32-vbinary/f32-vsub.h
+index 1679792dfc..66b41d0351 100644
+--- a/src/f32-vbinary/f32-vsub.h
++++ b/src/f32-vbinary/f32-vsub.h
+@@ -57,6 +57,14 @@ XNN_UKERNEL_WITH_PARAMS(xnn_arch_hvx, xnn_f32_vsub_ukernel__hvx_u64, 64, false,
+ XNN_UKERNEL_WITH_PARAMS(xnn_arch_hvx, xnn_f32_vsub_ukernel__hvx_u128, 128, false, float, struct xnn_f32_default_params, ((xnn_init_f32_default_params_fn) NULL))
+ #endif  // XNN_ENABLE_HVX && (XNN_ARCH_HEXAGON)
+ 
++#if XNN_ARCH_LOONGARCH && XNN_ENABLE_LOONGARCH_SX
++XNN_UKERNEL_WITH_PARAMS(xnn_arch_loongarch_sx, xnn_f32_vsub_ukernel__lsx_u4, 4, false, float, struct xnn_f32_default_params, ((xnn_init_f32_default_params_fn) NULL))
++#endif
++
++#if XNN_ARCH_LOONGARCH && XNN_ENABLE_LOONGARCH_ASX
++XNN_UKERNEL_WITH_PARAMS(xnn_arch_loongarch_asx, xnn_f32_vsub_ukernel__lasx_u8, 8, false, float, struct xnn_f32_default_params, ((xnn_init_f32_default_params_fn) NULL))
++#endif
++
+ XNN_UKERNEL_WITH_PARAMS(0, xnn_f32_vsub_ukernel__scalar_u1, 1, false, float, struct xnn_f32_default_params, ((xnn_init_f32_default_params_fn) NULL))
+ XNN_UKERNEL_WITH_PARAMS(0, xnn_f32_vsub_ukernel__scalar_u2, 2, false, float, struct xnn_f32_default_params, ((xnn_init_f32_default_params_fn) NULL))
+ XNN_UKERNEL_WITH_PARAMS(0, xnn_f32_vsub_ukernel__scalar_u4, 4, false, float, struct xnn_f32_default_params, ((xnn_init_f32_default_params_fn) NULL))
+diff --git a/src/f32-vbinary/f32-vsubc.h b/src/f32-vbinary/f32-vsubc.h
+index cde2d65a09..428e1cc150 100644
+--- a/src/f32-vbinary/f32-vsubc.h
++++ b/src/f32-vbinary/f32-vsubc.h
+@@ -57,6 +57,14 @@ XNN_UKERNEL_WITH_PARAMS(xnn_arch_hvx, xnn_f32_vsubc_ukernel__hvx_u64, 64, false,
+ XNN_UKERNEL_WITH_PARAMS(xnn_arch_hvx, xnn_f32_vsubc_ukernel__hvx_u128, 128, false, float, struct xnn_f32_default_params, ((xnn_init_f32_default_params_fn) NULL))
+ #endif  // XNN_ENABLE_HVX && (XNN_ARCH_HEXAGON)
+ 
++#if XNN_ARCH_LOONGARCH && XNN_ENABLE_LOONGARCH_SX
++XNN_UKERNEL_WITH_PARAMS(xnn_arch_loongarch_sx, xnn_f32_vsubc_ukernel__lsx_u4, 4, false, float, struct xnn_f32_default_params, ((xnn_init_f32_default_params_fn) NULL))
++#endif
++
++#if XNN_ARCH_LOONGARCH && XNN_ENABLE_LOONGARCH_ASX
++XNN_UKERNEL_WITH_PARAMS(xnn_arch_loongarch_asx, xnn_f32_vsubc_ukernel__lasx_u8, 8, false, float, struct xnn_f32_default_params, ((xnn_init_f32_default_params_fn) NULL))
++#endif
++
+ XNN_UKERNEL_WITH_PARAMS(0, xnn_f32_vsubc_ukernel__scalar_u1, 1, false, float, struct xnn_f32_default_params, ((xnn_init_f32_default_params_fn) NULL))
+ XNN_UKERNEL_WITH_PARAMS(0, xnn_f32_vsubc_ukernel__scalar_u2, 2, false, float, struct xnn_f32_default_params, ((xnn_init_f32_default_params_fn) NULL))
+ XNN_UKERNEL_WITH_PARAMS(0, xnn_f32_vsubc_ukernel__scalar_u4, 4, false, float, struct xnn_f32_default_params, ((xnn_init_f32_default_params_fn) NULL))
+diff --git a/src/f32-vbinary/gen/f32-vadd-lasx-u8.c b/src/f32-vbinary/gen/f32-vadd-lasx-u8.c
+new file mode 100644
+index 0000000000..ab9622f3bf
+--- /dev/null
++++ b/src/f32-vbinary/gen/f32-vadd-lasx-u8.c
+@@ -0,0 +1,46 @@
++// Auto-generated file. Do not edit!
++//   Template: src/f32-vbinary/vop-loongarch.c.in
++//   Generator: tools/xngen
++//
++// Copyright 2019 Google LLC
++//
++// This source code is licensed under the BSD-style license found in the
++// LICENSE file in the root directory of this source tree.
++
++#include <assert.h>
++#include <stdint.h>
++#include <string.h>
++#include <lasxintrin.h>
++#include "xnnpack/common.h"
++#include "xnnpack/vbinary.h"
++
++void xnn_f32_vadd_ukernel__lasx_u8(
++    size_t batch,
++    const float* input_a,
++    const float* input_b,
++    float* output,
++    const struct xnn_f32_default_params params[restrict XNN_MIN_ELEMENTS(1)])
++{
++  assert(batch != 0);
++  assert(batch % sizeof(float) == 0);
++  assert(input_a != NULL);
++  assert(input_b != NULL);
++  assert(output != NULL);
++
++  for (; batch >= 8 * sizeof(float); batch -= 8 * sizeof(float)) {
++    const __m256 va = (__m256) __lasx_xvld(input_a, 0);
++    input_a += 8;
++    const __m256 vb = (__m256) __lasx_xvld(input_b, 0);
++    input_b += 8;
++    __m256 vacc = __lasx_xvfadd_s(va, vb);
++    __lasx_xvst((__m256i) vacc, output, 0);
++    output += 8;
++  }
++  while (batch != 0) {
++    const float a = *input_a++;
++    const float b = *input_b++;
++    float y = a + b;
++    *output++ = y;
++    batch -= sizeof(float);
++  }
++}
+diff --git a/src/f32-vbinary/gen/f32-vadd-lsx-u4.c b/src/f32-vbinary/gen/f32-vadd-lsx-u4.c
+new file mode 100644
+index 0000000000..39ba5a13f8
+--- /dev/null
++++ b/src/f32-vbinary/gen/f32-vadd-lsx-u4.c
+@@ -0,0 +1,46 @@
++// Auto-generated file. Do not edit!
++//   Template: src/f32-vbinary/vop-loongarch.c.in
++//   Generator: tools/xngen
++//
++// Copyright 2019 Google LLC
++//
++// This source code is licensed under the BSD-style license found in the
++// LICENSE file in the root directory of this source tree.
++
++#include <assert.h>
++#include <stdint.h>
++#include <string.h>
++#include <lsxintrin.h>
++#include "xnnpack/common.h"
++#include "xnnpack/vbinary.h"
++
++void xnn_f32_vadd_ukernel__lsx_u4(
++    size_t batch,
++    const float* input_a,
++    const float* input_b,
++    float* output,
++    const struct xnn_f32_default_params params[restrict XNN_MIN_ELEMENTS(1)])
++{
++  assert(batch != 0);
++  assert(batch % sizeof(float) == 0);
++  assert(input_a != NULL);
++  assert(input_b != NULL);
++  assert(output != NULL);
++
++  for (; batch >= 4 * sizeof(float); batch -= 4 * sizeof(float)) {
++    const __m128 va = (__m128) __lsx_vld(input_a, 0);
++    input_a += 4;
++    const __m128 vb = (__m128) __lsx_vld(input_b, 0);
++    input_b += 4;
++    __m128 vacc = __lsx_vfadd_s(va, vb);
++    __lsx_vst((__m128i) vacc, output, 0);
++    output += 4;
++  }
++  while (batch != 0) {
++    const float a = *input_a++;
++    const float b = *input_b++;
++    float y = a + b;
++    *output++ = y;
++    batch -= sizeof(float);
++  }
++}
+diff --git a/src/f32-vbinary/gen/f32-vaddc-lasx-u8.c b/src/f32-vbinary/gen/f32-vaddc-lasx-u8.c
+new file mode 100644
+index 0000000000..a023338bab
+--- /dev/null
++++ b/src/f32-vbinary/gen/f32-vaddc-lasx-u8.c
+@@ -0,0 +1,47 @@
++// Auto-generated file. Do not edit!
++//   Template: src/f32-vbinary/vop-loongarch.c.in
++//   Generator: tools/xngen
++//
++// Copyright 2019 Google LLC
++//
++// This source code is licensed under the BSD-style license found in the
++// LICENSE file in the root directory of this source tree.
++
++#include <assert.h>
++#include <stdint.h>
++#include <string.h>
++#include <lasxintrin.h>
++#include "xnnpack/common.h"
++#include "xnnpack/vbinary.h"
++
++void xnn_f32_vaddc_ukernel__lasx_u8(
++    size_t batch,
++    const float* input_a,
++    const float* input_b,
++    float* output,
++    const struct xnn_f32_default_params params[restrict XNN_MIN_ELEMENTS(1)])
++{
++  assert(batch != 0);
++  assert(batch % sizeof(float) == 0);
++  assert(input_a != NULL);
++  assert(input_b != NULL);
++  assert(output != NULL);
++
++  int32_t bits;
++  memcpy(&bits, input_b, sizeof(bits));
++  const __m256 vb = (__m256) __lasx_xvreplgr2vr_w(bits);
++  for (; batch >= 8 * sizeof(float); batch -= 8 * sizeof(float)) {
++    const __m256 va = (__m256) __lasx_xvld(input_a, 0);
++    input_a += 8;
++    __m256 vacc = __lasx_xvfadd_s(va, vb);
++    __lasx_xvst((__m256i) vacc, output, 0);
++    output += 8;
++  }
++  while (batch != 0) {
++    const float a = *input_a++;
++    const float b = *input_b;
++    float y = a + b;
++    *output++ = y;
++    batch -= sizeof(float);
++  }
++}
+diff --git a/src/f32-vbinary/gen/f32-vaddc-lsx-u4.c b/src/f32-vbinary/gen/f32-vaddc-lsx-u4.c
+new file mode 100644
+index 0000000000..2387cb15e7
+--- /dev/null
++++ b/src/f32-vbinary/gen/f32-vaddc-lsx-u4.c
+@@ -0,0 +1,47 @@
++// Auto-generated file. Do not edit!
++//   Template: src/f32-vbinary/vop-loongarch.c.in
++//   Generator: tools/xngen
++//
++// Copyright 2019 Google LLC
++//
++// This source code is licensed under the BSD-style license found in the
++// LICENSE file in the root directory of this source tree.
++
++#include <assert.h>
++#include <stdint.h>
++#include <string.h>
++#include <lsxintrin.h>
++#include "xnnpack/common.h"
++#include "xnnpack/vbinary.h"
++
++void xnn_f32_vaddc_ukernel__lsx_u4(
++    size_t batch,
++    const float* input_a,
++    const float* input_b,
++    float* output,
++    const struct xnn_f32_default_params params[restrict XNN_MIN_ELEMENTS(1)])
++{
++  assert(batch != 0);
++  assert(batch % sizeof(float) == 0);
++  assert(input_a != NULL);
++  assert(input_b != NULL);
++  assert(output != NULL);
++
++  int32_t bits;
++  memcpy(&bits, input_b, sizeof(bits));
++  const __m128 vb = (__m128) __lsx_vreplgr2vr_w(bits);
++  for (; batch >= 4 * sizeof(float); batch -= 4 * sizeof(float)) {
++    const __m128 va = (__m128) __lsx_vld(input_a, 0);
++    input_a += 4;
++    __m128 vacc = __lsx_vfadd_s(va, vb);
++    __lsx_vst((__m128i) vacc, output, 0);
++    output += 4;
++  }
++  while (batch != 0) {
++    const float a = *input_a++;
++    const float b = *input_b;
++    float y = a + b;
++    *output++ = y;
++    batch -= sizeof(float);
++  }
++}
+diff --git a/src/f32-vbinary/gen/f32-vdiv-lasx-u8.c b/src/f32-vbinary/gen/f32-vdiv-lasx-u8.c
+new file mode 100644
+index 0000000000..b019fd9a1c
+--- /dev/null
++++ b/src/f32-vbinary/gen/f32-vdiv-lasx-u8.c
+@@ -0,0 +1,46 @@
++// Auto-generated file. Do not edit!
++//   Template: src/f32-vbinary/vop-loongarch.c.in
++//   Generator: tools/xngen
++//
++// Copyright 2019 Google LLC
++//
++// This source code is licensed under the BSD-style license found in the
++// LICENSE file in the root directory of this source tree.
++
++#include <assert.h>
++#include <stdint.h>
++#include <string.h>
++#include <lasxintrin.h>
++#include "xnnpack/common.h"
++#include "xnnpack/vbinary.h"
++
++void xnn_f32_vdiv_ukernel__lasx_u8(
++    size_t batch,
++    const float* input_a,
++    const float* input_b,
++    float* output,
++    const struct xnn_f32_default_params params[restrict XNN_MIN_ELEMENTS(1)])
++{
++  assert(batch != 0);
++  assert(batch % sizeof(float) == 0);
++  assert(input_a != NULL);
++  assert(input_b != NULL);
++  assert(output != NULL);
++
++  for (; batch >= 8 * sizeof(float); batch -= 8 * sizeof(float)) {
++    const __m256 va = (__m256) __lasx_xvld(input_a, 0);
++    input_a += 8;
++    const __m256 vb = (__m256) __lasx_xvld(input_b, 0);
++    input_b += 8;
++    __m256 vacc = __lasx_xvfdiv_s(va, vb);
++    __lasx_xvst((__m256i) vacc, output, 0);
++    output += 8;
++  }
++  while (batch != 0) {
++    const float a = *input_a++;
++    const float b = *input_b++;
++    float y = a / b;
++    *output++ = y;
++    batch -= sizeof(float);
++  }
++}
+diff --git a/src/f32-vbinary/gen/f32-vdiv-lsx-u4.c b/src/f32-vbinary/gen/f32-vdiv-lsx-u4.c
+new file mode 100644
+index 0000000000..ec2de0f09f
+--- /dev/null
++++ b/src/f32-vbinary/gen/f32-vdiv-lsx-u4.c
+@@ -0,0 +1,46 @@
++// Auto-generated file. Do not edit!
++//   Template: src/f32-vbinary/vop-loongarch.c.in
++//   Generator: tools/xngen
++//
++// Copyright 2019 Google LLC
++//
++// This source code is licensed under the BSD-style license found in the
++// LICENSE file in the root directory of this source tree.
++
++#include <assert.h>
++#include <stdint.h>
++#include <string.h>
++#include <lsxintrin.h>
++#include "xnnpack/common.h"
++#include "xnnpack/vbinary.h"
++
++void xnn_f32_vdiv_ukernel__lsx_u4(
++    size_t batch,
++    const float* input_a,
++    const float* input_b,
++    float* output,
++    const struct xnn_f32_default_params params[restrict XNN_MIN_ELEMENTS(1)])
++{
++  assert(batch != 0);
++  assert(batch % sizeof(float) == 0);
++  assert(input_a != NULL);
++  assert(input_b != NULL);
++  assert(output != NULL);
++
++  for (; batch >= 4 * sizeof(float); batch -= 4 * sizeof(float)) {
++    const __m128 va = (__m128) __lsx_vld(input_a, 0);
++    input_a += 4;
++    const __m128 vb = (__m128) __lsx_vld(input_b, 0);
++    input_b += 4;
++    __m128 vacc = __lsx_vfdiv_s(va, vb);
++    __lsx_vst((__m128i) vacc, output, 0);
++    output += 4;
++  }
++  while (batch != 0) {
++    const float a = *input_a++;
++    const float b = *input_b++;
++    float y = a / b;
++    *output++ = y;
++    batch -= sizeof(float);
++  }
++}
+diff --git a/src/f32-vbinary/gen/f32-vdivc-lasx-u8.c b/src/f32-vbinary/gen/f32-vdivc-lasx-u8.c
+new file mode 100644
+index 0000000000..aa645540bc
+--- /dev/null
++++ b/src/f32-vbinary/gen/f32-vdivc-lasx-u8.c
+@@ -0,0 +1,47 @@
++// Auto-generated file. Do not edit!
++//   Template: src/f32-vbinary/vop-loongarch.c.in
++//   Generator: tools/xngen
++//
++// Copyright 2019 Google LLC
++//
++// This source code is licensed under the BSD-style license found in the
++// LICENSE file in the root directory of this source tree.
++
++#include <assert.h>
++#include <stdint.h>
++#include <string.h>
++#include <lasxintrin.h>
++#include "xnnpack/common.h"
++#include "xnnpack/vbinary.h"
++
++void xnn_f32_vdivc_ukernel__lasx_u8(
++    size_t batch,
++    const float* input_a,
++    const float* input_b,
++    float* output,
++    const struct xnn_f32_default_params params[restrict XNN_MIN_ELEMENTS(1)])
++{
++  assert(batch != 0);
++  assert(batch % sizeof(float) == 0);
++  assert(input_a != NULL);
++  assert(input_b != NULL);
++  assert(output != NULL);
++
++  int32_t bits;
++  memcpy(&bits, input_b, sizeof(bits));
++  const __m256 vb = (__m256) __lasx_xvreplgr2vr_w(bits);
++  for (; batch >= 8 * sizeof(float); batch -= 8 * sizeof(float)) {
++    const __m256 va = (__m256) __lasx_xvld(input_a, 0);
++    input_a += 8;
++    __m256 vacc = __lasx_xvfdiv_s(va, vb);
++    __lasx_xvst((__m256i) vacc, output, 0);
++    output += 8;
++  }
++  while (batch != 0) {
++    const float a = *input_a++;
++    const float b = *input_b;
++    float y = a / b;
++    *output++ = y;
++    batch -= sizeof(float);
++  }
++}
+diff --git a/src/f32-vbinary/gen/f32-vdivc-lsx-u4.c b/src/f32-vbinary/gen/f32-vdivc-lsx-u4.c
+new file mode 100644
+index 0000000000..c600451eb6
+--- /dev/null
++++ b/src/f32-vbinary/gen/f32-vdivc-lsx-u4.c
+@@ -0,0 +1,47 @@
++// Auto-generated file. Do not edit!
++//   Template: src/f32-vbinary/vop-loongarch.c.in
++//   Generator: tools/xngen
++//
++// Copyright 2019 Google LLC
++//
++// This source code is licensed under the BSD-style license found in the
++// LICENSE file in the root directory of this source tree.
++
++#include <assert.h>
++#include <stdint.h>
++#include <string.h>
++#include <lsxintrin.h>
++#include "xnnpack/common.h"
++#include "xnnpack/vbinary.h"
++
++void xnn_f32_vdivc_ukernel__lsx_u4(
++    size_t batch,
++    const float* input_a,
++    const float* input_b,
++    float* output,
++    const struct xnn_f32_default_params params[restrict XNN_MIN_ELEMENTS(1)])
++{
++  assert(batch != 0);
++  assert(batch % sizeof(float) == 0);
++  assert(input_a != NULL);
++  assert(input_b != NULL);
++  assert(output != NULL);
++
++  int32_t bits;
++  memcpy(&bits, input_b, sizeof(bits));
++  const __m128 vb = (__m128) __lsx_vreplgr2vr_w(bits);
++  for (; batch >= 4 * sizeof(float); batch -= 4 * sizeof(float)) {
++    const __m128 va = (__m128) __lsx_vld(input_a, 0);
++    input_a += 4;
++    __m128 vacc = __lsx_vfdiv_s(va, vb);
++    __lsx_vst((__m128i) vacc, output, 0);
++    output += 4;
++  }
++  while (batch != 0) {
++    const float a = *input_a++;
++    const float b = *input_b;
++    float y = a / b;
++    *output++ = y;
++    batch -= sizeof(float);
++  }
++}
+diff --git a/src/f32-vbinary/gen/f32-vmul-lasx-u8.c b/src/f32-vbinary/gen/f32-vmul-lasx-u8.c
+new file mode 100644
+index 0000000000..a379ff5ab6
+--- /dev/null
++++ b/src/f32-vbinary/gen/f32-vmul-lasx-u8.c
+@@ -0,0 +1,46 @@
++// Auto-generated file. Do not edit!
++//   Template: src/f32-vbinary/vop-loongarch.c.in
++//   Generator: tools/xngen
++//
++// Copyright 2019 Google LLC
++//
++// This source code is licensed under the BSD-style license found in the
++// LICENSE file in the root directory of this source tree.
++
++#include <assert.h>
++#include <stdint.h>
++#include <string.h>
++#include <lasxintrin.h>
++#include "xnnpack/common.h"
++#include "xnnpack/vbinary.h"
++
++void xnn_f32_vmul_ukernel__lasx_u8(
++    size_t batch,
++    const float* input_a,
++    const float* input_b,
++    float* output,
++    const struct xnn_f32_default_params params[restrict XNN_MIN_ELEMENTS(1)])
++{
++  assert(batch != 0);
++  assert(batch % sizeof(float) == 0);
++  assert(input_a != NULL);
++  assert(input_b != NULL);
++  assert(output != NULL);
++
++  for (; batch >= 8 * sizeof(float); batch -= 8 * sizeof(float)) {
++    const __m256 va = (__m256) __lasx_xvld(input_a, 0);
++    input_a += 8;
++    const __m256 vb = (__m256) __lasx_xvld(input_b, 0);
++    input_b += 8;
++    __m256 vacc = __lasx_xvfmul_s(va, vb);
++    __lasx_xvst((__m256i) vacc, output, 0);
++    output += 8;
++  }
++  while (batch != 0) {
++    const float a = *input_a++;
++    const float b = *input_b++;
++    float y = a * b;
++    *output++ = y;
++    batch -= sizeof(float);
++  }
++}
+diff --git a/src/f32-vbinary/gen/f32-vmul-lsx-u4.c b/src/f32-vbinary/gen/f32-vmul-lsx-u4.c
+new file mode 100644
+index 0000000000..0b363c620d
+--- /dev/null
++++ b/src/f32-vbinary/gen/f32-vmul-lsx-u4.c
+@@ -0,0 +1,46 @@
++// Auto-generated file. Do not edit!
++//   Template: src/f32-vbinary/vop-loongarch.c.in
++//   Generator: tools/xngen
++//
++// Copyright 2019 Google LLC
++//
++// This source code is licensed under the BSD-style license found in the
++// LICENSE file in the root directory of this source tree.
++
++#include <assert.h>
++#include <stdint.h>
++#include <string.h>
++#include <lsxintrin.h>
++#include "xnnpack/common.h"
++#include "xnnpack/vbinary.h"
++
++void xnn_f32_vmul_ukernel__lsx_u4(
++    size_t batch,
++    const float* input_a,
++    const float* input_b,
++    float* output,
++    const struct xnn_f32_default_params params[restrict XNN_MIN_ELEMENTS(1)])
++{
++  assert(batch != 0);
++  assert(batch % sizeof(float) == 0);
++  assert(input_a != NULL);
++  assert(input_b != NULL);
++  assert(output != NULL);
++
++  for (; batch >= 4 * sizeof(float); batch -= 4 * sizeof(float)) {
++    const __m128 va = (__m128) __lsx_vld(input_a, 0);
++    input_a += 4;
++    const __m128 vb = (__m128) __lsx_vld(input_b, 0);
++    input_b += 4;
++    __m128 vacc = __lsx_vfmul_s(va, vb);
++    __lsx_vst((__m128i) vacc, output, 0);
++    output += 4;
++  }
++  while (batch != 0) {
++    const float a = *input_a++;
++    const float b = *input_b++;
++    float y = a * b;
++    *output++ = y;
++    batch -= sizeof(float);
++  }
++}
+diff --git a/src/f32-vbinary/gen/f32-vmulc-lasx-u8.c b/src/f32-vbinary/gen/f32-vmulc-lasx-u8.c
+new file mode 100644
+index 0000000000..5e1efdc420
+--- /dev/null
++++ b/src/f32-vbinary/gen/f32-vmulc-lasx-u8.c
+@@ -0,0 +1,47 @@
++// Auto-generated file. Do not edit!
++//   Template: src/f32-vbinary/vop-loongarch.c.in
++//   Generator: tools/xngen
++//
++// Copyright 2019 Google LLC
++//
++// This source code is licensed under the BSD-style license found in the
++// LICENSE file in the root directory of this source tree.
++
++#include <assert.h>
++#include <stdint.h>
++#include <string.h>
++#include <lasxintrin.h>
++#include "xnnpack/common.h"
++#include "xnnpack/vbinary.h"
++
++void xnn_f32_vmulc_ukernel__lasx_u8(
++    size_t batch,
++    const float* input_a,
++    const float* input_b,
++    float* output,
++    const struct xnn_f32_default_params params[restrict XNN_MIN_ELEMENTS(1)])
++{
++  assert(batch != 0);
++  assert(batch % sizeof(float) == 0);
++  assert(input_a != NULL);
++  assert(input_b != NULL);
++  assert(output != NULL);
++
++  int32_t bits;
++  memcpy(&bits, input_b, sizeof(bits));
++  const __m256 vb = (__m256) __lasx_xvreplgr2vr_w(bits);
++  for (; batch >= 8 * sizeof(float); batch -= 8 * sizeof(float)) {
++    const __m256 va = (__m256) __lasx_xvld(input_a, 0);
++    input_a += 8;
++    __m256 vacc = __lasx_xvfmul_s(va, vb);
++    __lasx_xvst((__m256i) vacc, output, 0);
++    output += 8;
++  }
++  while (batch != 0) {
++    const float a = *input_a++;
++    const float b = *input_b;
++    float y = a * b;
++    *output++ = y;
++    batch -= sizeof(float);
++  }
++}
+diff --git a/src/f32-vbinary/gen/f32-vmulc-lsx-u4.c b/src/f32-vbinary/gen/f32-vmulc-lsx-u4.c
+new file mode 100644
+index 0000000000..81354d0555
+--- /dev/null
++++ b/src/f32-vbinary/gen/f32-vmulc-lsx-u4.c
+@@ -0,0 +1,47 @@
++// Auto-generated file. Do not edit!
++//   Template: src/f32-vbinary/vop-loongarch.c.in
++//   Generator: tools/xngen
++//
++// Copyright 2019 Google LLC
++//
++// This source code is licensed under the BSD-style license found in the
++// LICENSE file in the root directory of this source tree.
++
++#include <assert.h>
++#include <stdint.h>
++#include <string.h>
++#include <lsxintrin.h>
++#include "xnnpack/common.h"
++#include "xnnpack/vbinary.h"
++
++void xnn_f32_vmulc_ukernel__lsx_u4(
++    size_t batch,
++    const float* input_a,
++    const float* input_b,
++    float* output,
++    const struct xnn_f32_default_params params[restrict XNN_MIN_ELEMENTS(1)])
++{
++  assert(batch != 0);
++  assert(batch % sizeof(float) == 0);
++  assert(input_a != NULL);
++  assert(input_b != NULL);
++  assert(output != NULL);
++
++  int32_t bits;
++  memcpy(&bits, input_b, sizeof(bits));
++  const __m128 vb = (__m128) __lsx_vreplgr2vr_w(bits);
++  for (; batch >= 4 * sizeof(float); batch -= 4 * sizeof(float)) {
++    const __m128 va = (__m128) __lsx_vld(input_a, 0);
++    input_a += 4;
++    __m128 vacc = __lsx_vfmul_s(va, vb);
++    __lsx_vst((__m128i) vacc, output, 0);
++    output += 4;
++  }
++  while (batch != 0) {
++    const float a = *input_a++;
++    const float b = *input_b;
++    float y = a * b;
++    *output++ = y;
++    batch -= sizeof(float);
++  }
++}
+diff --git a/src/f32-vbinary/gen/f32-vrdivc-lasx-u8.c b/src/f32-vbinary/gen/f32-vrdivc-lasx-u8.c
+new file mode 100644
+index 0000000000..7f87d9f6fb
+--- /dev/null
++++ b/src/f32-vbinary/gen/f32-vrdivc-lasx-u8.c
+@@ -0,0 +1,47 @@
++// Auto-generated file. Do not edit!
++//   Template: src/f32-vbinary/vop-loongarch.c.in
++//   Generator: tools/xngen
++//
++// Copyright 2019 Google LLC
++//
++// This source code is licensed under the BSD-style license found in the
++// LICENSE file in the root directory of this source tree.
++
++#include <assert.h>
++#include <stdint.h>
++#include <string.h>
++#include <lasxintrin.h>
++#include "xnnpack/common.h"
++#include "xnnpack/vbinary.h"
++
++void xnn_f32_vrdivc_ukernel__lasx_u8(
++    size_t batch,
++    const float* input_a,
++    const float* input_b,
++    float* output,
++    const struct xnn_f32_default_params params[restrict XNN_MIN_ELEMENTS(1)])
++{
++  assert(batch != 0);
++  assert(batch % sizeof(float) == 0);
++  assert(input_a != NULL);
++  assert(input_b != NULL);
++  assert(output != NULL);
++
++  int32_t bits;
++  memcpy(&bits, input_b, sizeof(bits));
++  const __m256 vb = (__m256) __lasx_xvreplgr2vr_w(bits);
++  for (; batch >= 8 * sizeof(float); batch -= 8 * sizeof(float)) {
++    const __m256 va = (__m256) __lasx_xvld(input_a, 0);
++    input_a += 8;
++    __m256 vacc = __lasx_xvfdiv_s(vb, va);
++    __lasx_xvst((__m256i) vacc, output, 0);
++    output += 8;
++  }
++  while (batch != 0) {
++    const float a = *input_a++;
++    const float b = *input_b;
++    float y = b / a;
++    *output++ = y;
++    batch -= sizeof(float);
++  }
++}
+diff --git a/src/f32-vbinary/gen/f32-vrdivc-lsx-u4.c b/src/f32-vbinary/gen/f32-vrdivc-lsx-u4.c
+new file mode 100644
+index 0000000000..ea7c224e86
+--- /dev/null
++++ b/src/f32-vbinary/gen/f32-vrdivc-lsx-u4.c
+@@ -0,0 +1,47 @@
++// Auto-generated file. Do not edit!
++//   Template: src/f32-vbinary/vop-loongarch.c.in
++//   Generator: tools/xngen
++//
++// Copyright 2019 Google LLC
++//
++// This source code is licensed under the BSD-style license found in the
++// LICENSE file in the root directory of this source tree.
++
++#include <assert.h>
++#include <stdint.h>
++#include <string.h>
++#include <lsxintrin.h>
++#include "xnnpack/common.h"
++#include "xnnpack/vbinary.h"
++
++void xnn_f32_vrdivc_ukernel__lsx_u4(
++    size_t batch,
++    const float* input_a,
++    const float* input_b,
++    float* output,
++    const struct xnn_f32_default_params params[restrict XNN_MIN_ELEMENTS(1)])
++{
++  assert(batch != 0);
++  assert(batch % sizeof(float) == 0);
++  assert(input_a != NULL);
++  assert(input_b != NULL);
++  assert(output != NULL);
++
++  int32_t bits;
++  memcpy(&bits, input_b, sizeof(bits));
++  const __m128 vb = (__m128) __lsx_vreplgr2vr_w(bits);
++  for (; batch >= 4 * sizeof(float); batch -= 4 * sizeof(float)) {
++    const __m128 va = (__m128) __lsx_vld(input_a, 0);
++    input_a += 4;
++    __m128 vacc = __lsx_vfdiv_s(vb, va);
++    __lsx_vst((__m128i) vacc, output, 0);
++    output += 4;
++  }
++  while (batch != 0) {
++    const float a = *input_a++;
++    const float b = *input_b;
++    float y = b / a;
++    *output++ = y;
++    batch -= sizeof(float);
++  }
++}
+diff --git a/src/f32-vbinary/gen/f32-vrsubc-lasx-u8.c b/src/f32-vbinary/gen/f32-vrsubc-lasx-u8.c
+new file mode 100644
+index 0000000000..8b2642830a
+--- /dev/null
++++ b/src/f32-vbinary/gen/f32-vrsubc-lasx-u8.c
+@@ -0,0 +1,47 @@
++// Auto-generated file. Do not edit!
++//   Template: src/f32-vbinary/vop-loongarch.c.in
++//   Generator: tools/xngen
++//
++// Copyright 2019 Google LLC
++//
++// This source code is licensed under the BSD-style license found in the
++// LICENSE file in the root directory of this source tree.
++
++#include <assert.h>
++#include <stdint.h>
++#include <string.h>
++#include <lasxintrin.h>
++#include "xnnpack/common.h"
++#include "xnnpack/vbinary.h"
++
++void xnn_f32_vrsubc_ukernel__lasx_u8(
++    size_t batch,
++    const float* input_a,
++    const float* input_b,
++    float* output,
++    const struct xnn_f32_default_params params[restrict XNN_MIN_ELEMENTS(1)])
++{
++  assert(batch != 0);
++  assert(batch % sizeof(float) == 0);
++  assert(input_a != NULL);
++  assert(input_b != NULL);
++  assert(output != NULL);
++
++  int32_t bits;
++  memcpy(&bits, input_b, sizeof(bits));
++  const __m256 vb = (__m256) __lasx_xvreplgr2vr_w(bits);
++  for (; batch >= 8 * sizeof(float); batch -= 8 * sizeof(float)) {
++    const __m256 va = (__m256) __lasx_xvld(input_a, 0);
++    input_a += 8;
++    __m256 vacc = __lasx_xvfsub_s(vb, va);
++    __lasx_xvst((__m256i) vacc, output, 0);
++    output += 8;
++  }
++  while (batch != 0) {
++    const float a = *input_a++;
++    const float b = *input_b;
++    float y = b - a;
++    *output++ = y;
++    batch -= sizeof(float);
++  }
++}
+diff --git a/src/f32-vbinary/gen/f32-vrsubc-lsx-u4.c b/src/f32-vbinary/gen/f32-vrsubc-lsx-u4.c
+new file mode 100644
+index 0000000000..c938eb90a9
+--- /dev/null
++++ b/src/f32-vbinary/gen/f32-vrsubc-lsx-u4.c
+@@ -0,0 +1,47 @@
++// Auto-generated file. Do not edit!
++//   Template: src/f32-vbinary/vop-loongarch.c.in
++//   Generator: tools/xngen
++//
++// Copyright 2019 Google LLC
++//
++// This source code is licensed under the BSD-style license found in the
++// LICENSE file in the root directory of this source tree.
++
++#include <assert.h>
++#include <stdint.h>
++#include <string.h>
++#include <lsxintrin.h>
++#include "xnnpack/common.h"
++#include "xnnpack/vbinary.h"
++
++void xnn_f32_vrsubc_ukernel__lsx_u4(
++    size_t batch,
++    const float* input_a,
++    const float* input_b,
++    float* output,
++    const struct xnn_f32_default_params params[restrict XNN_MIN_ELEMENTS(1)])
++{
++  assert(batch != 0);
++  assert(batch % sizeof(float) == 0);
++  assert(input_a != NULL);
++  assert(input_b != NULL);
++  assert(output != NULL);
++
++  int32_t bits;
++  memcpy(&bits, input_b, sizeof(bits));
++  const __m128 vb = (__m128) __lsx_vreplgr2vr_w(bits);
++  for (; batch >= 4 * sizeof(float); batch -= 4 * sizeof(float)) {
++    const __m128 va = (__m128) __lsx_vld(input_a, 0);
++    input_a += 4;
++    __m128 vacc = __lsx_vfsub_s(vb, va);
++    __lsx_vst((__m128i) vacc, output, 0);
++    output += 4;
++  }
++  while (batch != 0) {
++    const float a = *input_a++;
++    const float b = *input_b;
++    float y = b - a;
++    *output++ = y;
++    batch -= sizeof(float);
++  }
++}
+diff --git a/src/f32-vbinary/gen/f32-vsqrdiff-lasx-u8.c b/src/f32-vbinary/gen/f32-vsqrdiff-lasx-u8.c
+new file mode 100644
+index 0000000000..7b5a01783c
+--- /dev/null
++++ b/src/f32-vbinary/gen/f32-vsqrdiff-lasx-u8.c
+@@ -0,0 +1,48 @@
++// Auto-generated file. Do not edit!
++//   Template: src/f32-vbinary/vop-loongarch.c.in
++//   Generator: tools/xngen
++//
++// Copyright 2019 Google LLC
++//
++// This source code is licensed under the BSD-style license found in the
++// LICENSE file in the root directory of this source tree.
++
++#include <assert.h>
++#include <stdint.h>
++#include <string.h>
++#include <lasxintrin.h>
++#include "xnnpack/common.h"
++#include "xnnpack/vbinary.h"
++
++void xnn_f32_vsqrdiff_ukernel__lasx_u8(
++    size_t batch,
++    const float* input_a,
++    const float* input_b,
++    float* output,
++    const struct xnn_f32_default_params params[restrict XNN_MIN_ELEMENTS(1)])
++{
++  assert(batch != 0);
++  assert(batch % sizeof(float) == 0);
++  assert(input_a != NULL);
++  assert(input_b != NULL);
++  assert(output != NULL);
++
++  for (; batch >= 8 * sizeof(float); batch -= 8 * sizeof(float)) {
++    const __m256 va = (__m256) __lasx_xvld(input_a, 0);
++    input_a += 8;
++    const __m256 vb = (__m256) __lasx_xvld(input_b, 0);
++    input_b += 8;
++    __m256 vacc = __lasx_xvfsub_s(va, vb);
++    vacc = __lasx_xvfmul_s(vacc, vacc);
++    __lasx_xvst((__m256i) vacc, output, 0);
++    output += 8;
++  }
++  while (batch != 0) {
++    const float a = *input_a++;
++    const float b = *input_b++;
++    float y = a - b;
++    y *= y;
++    *output++ = y;
++    batch -= sizeof(float);
++  }
++}
+diff --git a/src/f32-vbinary/gen/f32-vsqrdiff-lsx-u4.c b/src/f32-vbinary/gen/f32-vsqrdiff-lsx-u4.c
+new file mode 100644
+index 0000000000..1ef1a4e0b5
+--- /dev/null
++++ b/src/f32-vbinary/gen/f32-vsqrdiff-lsx-u4.c
+@@ -0,0 +1,48 @@
++// Auto-generated file. Do not edit!
++//   Template: src/f32-vbinary/vop-loongarch.c.in
++//   Generator: tools/xngen
++//
++// Copyright 2019 Google LLC
++//
++// This source code is licensed under the BSD-style license found in the
++// LICENSE file in the root directory of this source tree.
++
++#include <assert.h>
++#include <stdint.h>
++#include <string.h>
++#include <lsxintrin.h>
++#include "xnnpack/common.h"
++#include "xnnpack/vbinary.h"
++
++void xnn_f32_vsqrdiff_ukernel__lsx_u4(
++    size_t batch,
++    const float* input_a,
++    const float* input_b,
++    float* output,
++    const struct xnn_f32_default_params params[restrict XNN_MIN_ELEMENTS(1)])
++{
++  assert(batch != 0);
++  assert(batch % sizeof(float) == 0);
++  assert(input_a != NULL);
++  assert(input_b != NULL);
++  assert(output != NULL);
++
++  for (; batch >= 4 * sizeof(float); batch -= 4 * sizeof(float)) {
++    const __m128 va = (__m128) __lsx_vld(input_a, 0);
++    input_a += 4;
++    const __m128 vb = (__m128) __lsx_vld(input_b, 0);
++    input_b += 4;
++    __m128 vacc = __lsx_vfsub_s(va, vb);
++    vacc = __lsx_vfmul_s(vacc, vacc);
++    __lsx_vst((__m128i) vacc, output, 0);
++    output += 4;
++  }
++  while (batch != 0) {
++    const float a = *input_a++;
++    const float b = *input_b++;
++    float y = a - b;
++    y *= y;
++    *output++ = y;
++    batch -= sizeof(float);
++  }
++}
+diff --git a/src/f32-vbinary/gen/f32-vsqrdiffc-lasx-u8.c b/src/f32-vbinary/gen/f32-vsqrdiffc-lasx-u8.c
+new file mode 100644
+index 0000000000..0efa5c41b5
+--- /dev/null
++++ b/src/f32-vbinary/gen/f32-vsqrdiffc-lasx-u8.c
+@@ -0,0 +1,49 @@
++// Auto-generated file. Do not edit!
++//   Template: src/f32-vbinary/vop-loongarch.c.in
++//   Generator: tools/xngen
++//
++// Copyright 2019 Google LLC
++//
++// This source code is licensed under the BSD-style license found in the
++// LICENSE file in the root directory of this source tree.
++
++#include <assert.h>
++#include <stdint.h>
++#include <string.h>
++#include <lasxintrin.h>
++#include "xnnpack/common.h"
++#include "xnnpack/vbinary.h"
++
++void xnn_f32_vsqrdiffc_ukernel__lasx_u8(
++    size_t batch,
++    const float* input_a,
++    const float* input_b,
++    float* output,
++    const struct xnn_f32_default_params params[restrict XNN_MIN_ELEMENTS(1)])
++{
++  assert(batch != 0);
++  assert(batch % sizeof(float) == 0);
++  assert(input_a != NULL);
++  assert(input_b != NULL);
++  assert(output != NULL);
++
++  int32_t bits;
++  memcpy(&bits, input_b, sizeof(bits));
++  const __m256 vb = (__m256) __lasx_xvreplgr2vr_w(bits);
++  for (; batch >= 8 * sizeof(float); batch -= 8 * sizeof(float)) {
++    const __m256 va = (__m256) __lasx_xvld(input_a, 0);
++    input_a += 8;
++    __m256 vacc = __lasx_xvfsub_s(va, vb);
++    vacc = __lasx_xvfmul_s(vacc, vacc);
++    __lasx_xvst((__m256i) vacc, output, 0);
++    output += 8;
++  }
++  while (batch != 0) {
++    const float a = *input_a++;
++    const float b = *input_b;
++    float y = a - b;
++    y *= y;
++    *output++ = y;
++    batch -= sizeof(float);
++  }
++}
+diff --git a/src/f32-vbinary/gen/f32-vsqrdiffc-lsx-u4.c b/src/f32-vbinary/gen/f32-vsqrdiffc-lsx-u4.c
+new file mode 100644
+index 0000000000..ba099b31bf
+--- /dev/null
++++ b/src/f32-vbinary/gen/f32-vsqrdiffc-lsx-u4.c
+@@ -0,0 +1,49 @@
++// Auto-generated file. Do not edit!
++//   Template: src/f32-vbinary/vop-loongarch.c.in
++//   Generator: tools/xngen
++//
++// Copyright 2019 Google LLC
++//
++// This source code is licensed under the BSD-style license found in the
++// LICENSE file in the root directory of this source tree.
++
++#include <assert.h>
++#include <stdint.h>
++#include <string.h>
++#include <lsxintrin.h>
++#include "xnnpack/common.h"
++#include "xnnpack/vbinary.h"
++
++void xnn_f32_vsqrdiffc_ukernel__lsx_u4(
++    size_t batch,
++    const float* input_a,
++    const float* input_b,
++    float* output,
++    const struct xnn_f32_default_params params[restrict XNN_MIN_ELEMENTS(1)])
++{
++  assert(batch != 0);
++  assert(batch % sizeof(float) == 0);
++  assert(input_a != NULL);
++  assert(input_b != NULL);
++  assert(output != NULL);
++
++  int32_t bits;
++  memcpy(&bits, input_b, sizeof(bits));
++  const __m128 vb = (__m128) __lsx_vreplgr2vr_w(bits);
++  for (; batch >= 4 * sizeof(float); batch -= 4 * sizeof(float)) {
++    const __m128 va = (__m128) __lsx_vld(input_a, 0);
++    input_a += 4;
++    __m128 vacc = __lsx_vfsub_s(va, vb);
++    vacc = __lsx_vfmul_s(vacc, vacc);
++    __lsx_vst((__m128i) vacc, output, 0);
++    output += 4;
++  }
++  while (batch != 0) {
++    const float a = *input_a++;
++    const float b = *input_b;
++    float y = a - b;
++    y *= y;
++    *output++ = y;
++    batch -= sizeof(float);
++  }
++}
+diff --git a/src/f32-vbinary/gen/f32-vsub-lasx-u8.c b/src/f32-vbinary/gen/f32-vsub-lasx-u8.c
+new file mode 100644
+index 0000000000..df28832ca7
+--- /dev/null
++++ b/src/f32-vbinary/gen/f32-vsub-lasx-u8.c
+@@ -0,0 +1,46 @@
++// Auto-generated file. Do not edit!
++//   Template: src/f32-vbinary/vop-loongarch.c.in
++//   Generator: tools/xngen
++//
++// Copyright 2019 Google LLC
++//
++// This source code is licensed under the BSD-style license found in the
++// LICENSE file in the root directory of this source tree.
++
++#include <assert.h>
++#include <stdint.h>
++#include <string.h>
++#include <lasxintrin.h>
++#include "xnnpack/common.h"
++#include "xnnpack/vbinary.h"
++
++void xnn_f32_vsub_ukernel__lasx_u8(
++    size_t batch,
++    const float* input_a,
++    const float* input_b,
++    float* output,
++    const struct xnn_f32_default_params params[restrict XNN_MIN_ELEMENTS(1)])
++{
++  assert(batch != 0);
++  assert(batch % sizeof(float) == 0);
++  assert(input_a != NULL);
++  assert(input_b != NULL);
++  assert(output != NULL);
++
++  for (; batch >= 8 * sizeof(float); batch -= 8 * sizeof(float)) {
++    const __m256 va = (__m256) __lasx_xvld(input_a, 0);
++    input_a += 8;
++    const __m256 vb = (__m256) __lasx_xvld(input_b, 0);
++    input_b += 8;
++    __m256 vacc = __lasx_xvfsub_s(va, vb);
++    __lasx_xvst((__m256i) vacc, output, 0);
++    output += 8;
++  }
++  while (batch != 0) {
++    const float a = *input_a++;
++    const float b = *input_b++;
++    float y = a - b;
++    *output++ = y;
++    batch -= sizeof(float);
++  }
++}
+diff --git a/src/f32-vbinary/gen/f32-vsub-lsx-u4.c b/src/f32-vbinary/gen/f32-vsub-lsx-u4.c
+new file mode 100644
+index 0000000000..1c30aef289
+--- /dev/null
++++ b/src/f32-vbinary/gen/f32-vsub-lsx-u4.c
+@@ -0,0 +1,46 @@
++// Auto-generated file. Do not edit!
++//   Template: src/f32-vbinary/vop-loongarch.c.in
++//   Generator: tools/xngen
++//
++// Copyright 2019 Google LLC
++//
++// This source code is licensed under the BSD-style license found in the
++// LICENSE file in the root directory of this source tree.
++
++#include <assert.h>
++#include <stdint.h>
++#include <string.h>
++#include <lsxintrin.h>
++#include "xnnpack/common.h"
++#include "xnnpack/vbinary.h"
++
++void xnn_f32_vsub_ukernel__lsx_u4(
++    size_t batch,
++    const float* input_a,
++    const float* input_b,
++    float* output,
++    const struct xnn_f32_default_params params[restrict XNN_MIN_ELEMENTS(1)])
++{
++  assert(batch != 0);
++  assert(batch % sizeof(float) == 0);
++  assert(input_a != NULL);
++  assert(input_b != NULL);
++  assert(output != NULL);
++
++  for (; batch >= 4 * sizeof(float); batch -= 4 * sizeof(float)) {
++    const __m128 va = (__m128) __lsx_vld(input_a, 0);
++    input_a += 4;
++    const __m128 vb = (__m128) __lsx_vld(input_b, 0);
++    input_b += 4;
++    __m128 vacc = __lsx_vfsub_s(va, vb);
++    __lsx_vst((__m128i) vacc, output, 0);
++    output += 4;
++  }
++  while (batch != 0) {
++    const float a = *input_a++;
++    const float b = *input_b++;
++    float y = a - b;
++    *output++ = y;
++    batch -= sizeof(float);
++  }
++}
+diff --git a/src/f32-vbinary/gen/f32-vsubc-lasx-u8.c b/src/f32-vbinary/gen/f32-vsubc-lasx-u8.c
+new file mode 100644
+index 0000000000..f73f328018
+--- /dev/null
++++ b/src/f32-vbinary/gen/f32-vsubc-lasx-u8.c
+@@ -0,0 +1,47 @@
++// Auto-generated file. Do not edit!
++//   Template: src/f32-vbinary/vop-loongarch.c.in
++//   Generator: tools/xngen
++//
++// Copyright 2019 Google LLC
++//
++// This source code is licensed under the BSD-style license found in the
++// LICENSE file in the root directory of this source tree.
++
++#include <assert.h>
++#include <stdint.h>
++#include <string.h>
++#include <lasxintrin.h>
++#include "xnnpack/common.h"
++#include "xnnpack/vbinary.h"
++
++void xnn_f32_vsubc_ukernel__lasx_u8(
++    size_t batch,
++    const float* input_a,
++    const float* input_b,
++    float* output,
++    const struct xnn_f32_default_params params[restrict XNN_MIN_ELEMENTS(1)])
++{
++  assert(batch != 0);
++  assert(batch % sizeof(float) == 0);
++  assert(input_a != NULL);
++  assert(input_b != NULL);
++  assert(output != NULL);
++
++  int32_t bits;
++  memcpy(&bits, input_b, sizeof(bits));
++  const __m256 vb = (__m256) __lasx_xvreplgr2vr_w(bits);
++  for (; batch >= 8 * sizeof(float); batch -= 8 * sizeof(float)) {
++    const __m256 va = (__m256) __lasx_xvld(input_a, 0);
++    input_a += 8;
++    __m256 vacc = __lasx_xvfsub_s(va, vb);
++    __lasx_xvst((__m256i) vacc, output, 0);
++    output += 8;
++  }
++  while (batch != 0) {
++    const float a = *input_a++;
++    const float b = *input_b;
++    float y = a - b;
++    *output++ = y;
++    batch -= sizeof(float);
++  }
++}
+diff --git a/src/f32-vbinary/gen/f32-vsubc-lsx-u4.c b/src/f32-vbinary/gen/f32-vsubc-lsx-u4.c
+new file mode 100644
+index 0000000000..2e96475716
+--- /dev/null
++++ b/src/f32-vbinary/gen/f32-vsubc-lsx-u4.c
+@@ -0,0 +1,47 @@
++// Auto-generated file. Do not edit!
++//   Template: src/f32-vbinary/vop-loongarch.c.in
++//   Generator: tools/xngen
++//
++// Copyright 2019 Google LLC
++//
++// This source code is licensed under the BSD-style license found in the
++// LICENSE file in the root directory of this source tree.
++
++#include <assert.h>
++#include <stdint.h>
++#include <string.h>
++#include <lsxintrin.h>
++#include "xnnpack/common.h"
++#include "xnnpack/vbinary.h"
++
++void xnn_f32_vsubc_ukernel__lsx_u4(
++    size_t batch,
++    const float* input_a,
++    const float* input_b,
++    float* output,
++    const struct xnn_f32_default_params params[restrict XNN_MIN_ELEMENTS(1)])
++{
++  assert(batch != 0);
++  assert(batch % sizeof(float) == 0);
++  assert(input_a != NULL);
++  assert(input_b != NULL);
++  assert(output != NULL);
++
++  int32_t bits;
++  memcpy(&bits, input_b, sizeof(bits));
++  const __m128 vb = (__m128) __lsx_vreplgr2vr_w(bits);
++  for (; batch >= 4 * sizeof(float); batch -= 4 * sizeof(float)) {
++    const __m128 va = (__m128) __lsx_vld(input_a, 0);
++    input_a += 4;
++    __m128 vacc = __lsx_vfsub_s(va, vb);
++    __lsx_vst((__m128i) vacc, output, 0);
++    output += 4;
++  }
++  while (batch != 0) {
++    const float a = *input_a++;
++    const float b = *input_b;
++    float y = a - b;
++    *output++ = y;
++    batch -= sizeof(float);
++  }
++}
+diff --git a/src/f32-vbinary/vop-loongarch.c.in b/src/f32-vbinary/vop-loongarch.c.in
+new file mode 100644
+index 0000000000..63efe820b1
+--- /dev/null
++++ b/src/f32-vbinary/vop-loongarch.c.in
+@@ -0,0 +1,67 @@
++// Copyright 2019 Google LLC
++//
++// This source code is licensed under the BSD-style license found in the
++// LICENSE file in the root directory of this source tree.
++
++$assert ISA in ["lsx", "lasx"]
++$assert OP in ["ADD", "SUB", "MUL", "DIV", "RSUB", "RDIV", "SQRDIFF"]
++$assert CONST in [0, 1]
++$assert CONST or OP not in ["RSUB", "RDIV"]
++$LANES = 4 if ISA == "lsx" else 8
++$T = "__m128" if ISA == "lsx" else "__m256"
++$PREFIX = "__lsx_v" if ISA == "lsx" else "__lasx_xv"
++$INTRIN = {"ADD":"fadd_s","SUB":"fsub_s","MUL":"fmul_s","DIV":"fdiv_s","RSUB":"fsub_s","RDIV":"fdiv_s","SQRDIFF":"fsub_s"}[OP]
++$SCALAR = {"ADD":"a + b","SUB":"a - b","MUL":"a * b","DIV":"a / b","RSUB":"b - a","RDIV":"b / a","SQRDIFF":"a - b"}[OP]
++$CN = "c" if CONST else ""
++#include <assert.h>
++#include <stdint.h>
++#include <string.h>
++#include <${ISA}intrin.h>
++#include "xnnpack/common.h"
++#include "xnnpack/vbinary.h"
++
++void xnn_f32_v${OP.lower()}${CN}_ukernel__${ISA}_u${LANES}(
++    size_t batch,
++    const float* input_a,
++    const float* input_b,
++    float* output,
++    const struct xnn_f32_default_params params[restrict XNN_MIN_ELEMENTS(1)])
++{
++  assert(batch != 0);
++  assert(batch % sizeof(float) == 0);
++  assert(input_a != NULL);
++  assert(input_b != NULL);
++  assert(output != NULL);
++
++  $if CONST:
++    int32_t bits;
++    memcpy(&bits, input_b, sizeof(bits));
++    const ${T} vb = (${T}) ${PREFIX}replgr2vr_w(bits);
++  for (; batch >= ${LANES} * sizeof(float); batch -= ${LANES} * sizeof(float)) {
++    const ${T} va = (${T}) ${PREFIX}ld(input_a, 0);
++    input_a += ${LANES};
++    $if not CONST:
++      const ${T} vb = (${T}) ${PREFIX}ld(input_b, 0);
++      input_b += ${LANES};
++    $if OP in ["RSUB", "RDIV"]:
++      ${T} vacc = ${PREFIX}${INTRIN}(vb, va);
++    $else:
++      ${T} vacc = ${PREFIX}${INTRIN}(va, vb);
++    $if OP == "SQRDIFF":
++      vacc = ${PREFIX}fmul_s(vacc, vacc);
++    ${PREFIX}st((${"__m128i" if ISA == "lsx" else "__m256i"}) vacc, output, 0);
++    output += ${LANES};
++  }
++  while (batch != 0) {
++    const float a = *input_a++;
++    $if CONST:
++      const float b = *input_b;
++    $else:
++      const float b = *input_b++;
++    float y = ${SCALAR};
++    $if OP == "SQRDIFF":
++      y *= y;
++    *output++ = y;
++    batch -= sizeof(float);
++  }
++}
+diff --git a/src/f32-vclamp/f32-vclamp.h b/src/f32-vclamp/f32-vclamp.h
+index 6d7e545bb6..a1b70eb4c8 100644
+--- a/src/f32-vclamp/f32-vclamp.h
++++ b/src/f32-vclamp/f32-vclamp.h
+@@ -54,6 +54,18 @@ XNN_UKERNEL_WITH_PARAMS(0, xnn_f32_vclamp_ukernel__wasm_u2, 2, false, float, uni
+ XNN_UKERNEL_WITH_PARAMS(0, xnn_f32_vclamp_ukernel__wasm_u4, 4, false, float, union xnn_f32_minmax_params, xnn_init_f32_clamp_scalar_params)
+ #endif  // XNN_ARCH_WASM || XNN_ARCH_WASMSIMD || XNN_ARCH_WASMRELAXEDSIMD
+ 
++#if XNN_ARCH_LOONGARCH && XNN_ENABLE_LOONGARCH_SX
++XNN_UKERNEL_WITH_PARAMS(xnn_arch_loongarch_sx, xnn_f32_vclamp_ukernel__lsx_u4, 4, false, float, union xnn_f32_minmax_params, xnn_init_f32_clamp_scalar_params)
++XNN_UKERNEL_WITH_PARAMS(xnn_arch_loongarch_sx, xnn_f32_vclamp_ukernel__lsx_u8, 8, false, float, union xnn_f32_minmax_params, xnn_init_f32_clamp_scalar_params)
++XNN_UKERNEL_WITH_PARAMS(xnn_arch_loongarch_sx, xnn_f32_vclamp_ukernel__lsx_u12, 12, false, float, union xnn_f32_minmax_params, xnn_init_f32_clamp_scalar_params)
++#endif
++
++#if XNN_ARCH_LOONGARCH && XNN_ENABLE_LOONGARCH_ASX
++XNN_UKERNEL_WITH_PARAMS(xnn_arch_loongarch_asx, xnn_f32_vclamp_ukernel__lasx_u8, 8, false, float, union xnn_f32_minmax_params, xnn_init_f32_clamp_scalar_params)
++XNN_UKERNEL_WITH_PARAMS(xnn_arch_loongarch_asx, xnn_f32_vclamp_ukernel__lasx_u16, 16, false, float, union xnn_f32_minmax_params, xnn_init_f32_clamp_scalar_params)
++XNN_UKERNEL_WITH_PARAMS(xnn_arch_loongarch_asx, xnn_f32_vclamp_ukernel__lasx_u24, 24, false, float, union xnn_f32_minmax_params, xnn_init_f32_clamp_scalar_params)
++#endif
++
+ XNN_UKERNEL_WITH_PARAMS(0, xnn_f32_vclamp_ukernel__scalar_u1, 1, false, float, union xnn_f32_minmax_params, xnn_init_f32_clamp_scalar_params)
+ XNN_UKERNEL_WITH_PARAMS(0, xnn_f32_vclamp_ukernel__scalar_u2, 2, false, float, union xnn_f32_minmax_params, xnn_init_f32_clamp_scalar_params)
+ XNN_UKERNEL_WITH_PARAMS(0, xnn_f32_vclamp_ukernel__scalar_u4, 4, false, float, union xnn_f32_minmax_params, xnn_init_f32_clamp_scalar_params)
+diff --git a/src/f32-vclamp/gen/f32-vclamp-lasx.c b/src/f32-vclamp/gen/f32-vclamp-lasx.c
+new file mode 100644
+index 0000000000..4333c0e847
+--- /dev/null
++++ b/src/f32-vclamp/gen/f32-vclamp-lasx.c
+@@ -0,0 +1,108 @@
++// Auto-generated file. Do not edit!
++//   Template: src/f32-vclamp/simd.c.in
++//   Generator: tools/xngen
++//
++// Copyright 2024 Google LLC
++//
++// This source code is licensed under the BSD-style license found in the
++// LICENSE file in the root directory of this source tree.
++
++#include <assert.h>
++#include <stddef.h>
++
++#include "xnnpack/simd/f32-lasx.h"
++#include "xnnpack/common.h"
++#include "xnnpack/vunary.h"
++
++void xnn_f32_vclamp_ukernel__lasx_u8(
++    size_t batch, const float* input, float* output,
++    const union xnn_f32_minmax_params params[restrict XNN_MIN_ELEMENTS(1)])
++{
++  assert(batch != 0);
++  assert(batch % sizeof(float) == 0);
++  assert(input != NULL);
++  assert(output != NULL);
++  assert(xnn_simd_size_f32 == 8);
++  const xnn_simd_f32_t vmin = xnn_set1_f32(params->scalar.min);
++  const xnn_simd_f32_t vmax = xnn_set1_f32(params->scalar.max);
++  for (; batch >= xnn_simd_bytes_f32; batch -= xnn_simd_bytes_f32) {
++    const xnn_simd_f32_t vx = xnn_loadu_f32(input);
++    xnn_storeu_f32(output, xnn_min_f32(xnn_max_f32(vx, vmin), vmax));
++    input += xnn_simd_size_f32;
++    output += xnn_simd_size_f32;
++  }
++  if XNN_UNLIKELY(batch != 0) {
++    const size_t count = batch >> XNN_LOG2_SIZEOF_FLOAT;
++    const xnn_simd_f32_t vx = xnn_load_tail_f32(input, count);
++    xnn_store_tail_f32(output, xnn_min_f32(xnn_max_f32(vx, vmin), vmax), count);
++  }
++}
++void xnn_f32_vclamp_ukernel__lasx_u16(
++    size_t batch, const float* input, float* output,
++    const union xnn_f32_minmax_params params[restrict XNN_MIN_ELEMENTS(1)])
++{
++  assert(batch != 0);
++  assert(batch % sizeof(float) == 0);
++  assert(input != NULL);
++  assert(output != NULL);
++  assert(xnn_simd_size_f32 == 8);
++  const xnn_simd_f32_t vmin = xnn_set1_f32(params->scalar.min);
++  const xnn_simd_f32_t vmax = xnn_set1_f32(params->scalar.max);
++  for (; batch >= 16 * sizeof(float); batch -= 16 * sizeof(float)) {
++    const xnn_simd_f32_t vx0 = xnn_loadu_f32(input + 0 * xnn_simd_size_f32);
++    const xnn_simd_f32_t vx1 = xnn_loadu_f32(input + 1 * xnn_simd_size_f32);
++    xnn_storeu_f32(output + 0 * xnn_simd_size_f32,
++        xnn_min_f32(xnn_max_f32(vx0, vmin), vmax));
++    xnn_storeu_f32(output + 1 * xnn_simd_size_f32,
++        xnn_min_f32(xnn_max_f32(vx1, vmin), vmax));
++    input += 16;
++    output += 16;
++  }
++  for (; batch >= xnn_simd_bytes_f32; batch -= xnn_simd_bytes_f32) {
++    const xnn_simd_f32_t vx = xnn_loadu_f32(input);
++    xnn_storeu_f32(output, xnn_min_f32(xnn_max_f32(vx, vmin), vmax));
++    input += xnn_simd_size_f32;
++    output += xnn_simd_size_f32;
++  }
++  if XNN_UNLIKELY(batch != 0) {
++    const size_t count = batch >> XNN_LOG2_SIZEOF_FLOAT;
++    const xnn_simd_f32_t vx = xnn_load_tail_f32(input, count);
++    xnn_store_tail_f32(output, xnn_min_f32(xnn_max_f32(vx, vmin), vmax), count);
++  }
++}
++void xnn_f32_vclamp_ukernel__lasx_u24(
++    size_t batch, const float* input, float* output,
++    const union xnn_f32_minmax_params params[restrict XNN_MIN_ELEMENTS(1)])
++{
++  assert(batch != 0);
++  assert(batch % sizeof(float) == 0);
++  assert(input != NULL);
++  assert(output != NULL);
++  assert(xnn_simd_size_f32 == 8);
++  const xnn_simd_f32_t vmin = xnn_set1_f32(params->scalar.min);
++  const xnn_simd_f32_t vmax = xnn_set1_f32(params->scalar.max);
++  for (; batch >= 24 * sizeof(float); batch -= 24 * sizeof(float)) {
++    const xnn_simd_f32_t vx0 = xnn_loadu_f32(input + 0 * xnn_simd_size_f32);
++    const xnn_simd_f32_t vx1 = xnn_loadu_f32(input + 1 * xnn_simd_size_f32);
++    const xnn_simd_f32_t vx2 = xnn_loadu_f32(input + 2 * xnn_simd_size_f32);
++    xnn_storeu_f32(output + 0 * xnn_simd_size_f32,
++        xnn_min_f32(xnn_max_f32(vx0, vmin), vmax));
++    xnn_storeu_f32(output + 1 * xnn_simd_size_f32,
++        xnn_min_f32(xnn_max_f32(vx1, vmin), vmax));
++    xnn_storeu_f32(output + 2 * xnn_simd_size_f32,
++        xnn_min_f32(xnn_max_f32(vx2, vmin), vmax));
++    input += 24;
++    output += 24;
++  }
++  for (; batch >= xnn_simd_bytes_f32; batch -= xnn_simd_bytes_f32) {
++    const xnn_simd_f32_t vx = xnn_loadu_f32(input);
++    xnn_storeu_f32(output, xnn_min_f32(xnn_max_f32(vx, vmin), vmax));
++    input += xnn_simd_size_f32;
++    output += xnn_simd_size_f32;
++  }
++  if XNN_UNLIKELY(batch != 0) {
++    const size_t count = batch >> XNN_LOG2_SIZEOF_FLOAT;
++    const xnn_simd_f32_t vx = xnn_load_tail_f32(input, count);
++    xnn_store_tail_f32(output, xnn_min_f32(xnn_max_f32(vx, vmin), vmax), count);
++  }
++}
+diff --git a/src/f32-vclamp/gen/f32-vclamp-lsx.c b/src/f32-vclamp/gen/f32-vclamp-lsx.c
+new file mode 100644
+index 0000000000..8cb144545e
+--- /dev/null
++++ b/src/f32-vclamp/gen/f32-vclamp-lsx.c
+@@ -0,0 +1,108 @@
++// Auto-generated file. Do not edit!
++//   Template: src/f32-vclamp/simd.c.in
++//   Generator: tools/xngen
++//
++// Copyright 2024 Google LLC
++//
++// This source code is licensed under the BSD-style license found in the
++// LICENSE file in the root directory of this source tree.
++
++#include <assert.h>
++#include <stddef.h>
++
++#include "xnnpack/simd/f32-lsx.h"
++#include "xnnpack/common.h"
++#include "xnnpack/vunary.h"
++
++void xnn_f32_vclamp_ukernel__lsx_u4(
++    size_t batch, const float* input, float* output,
++    const union xnn_f32_minmax_params params[restrict XNN_MIN_ELEMENTS(1)])
++{
++  assert(batch != 0);
++  assert(batch % sizeof(float) == 0);
++  assert(input != NULL);
++  assert(output != NULL);
++  assert(xnn_simd_size_f32 == 4);
++  const xnn_simd_f32_t vmin = xnn_set1_f32(params->scalar.min);
++  const xnn_simd_f32_t vmax = xnn_set1_f32(params->scalar.max);
++  for (; batch >= xnn_simd_bytes_f32; batch -= xnn_simd_bytes_f32) {
++    const xnn_simd_f32_t vx = xnn_loadu_f32(input);
++    xnn_storeu_f32(output, xnn_min_f32(xnn_max_f32(vx, vmin), vmax));
++    input += xnn_simd_size_f32;
++    output += xnn_simd_size_f32;
++  }
++  if XNN_UNLIKELY(batch != 0) {
++    const size_t count = batch >> XNN_LOG2_SIZEOF_FLOAT;
++    const xnn_simd_f32_t vx = xnn_load_tail_f32(input, count);
++    xnn_store_tail_f32(output, xnn_min_f32(xnn_max_f32(vx, vmin), vmax), count);
++  }
++}
++void xnn_f32_vclamp_ukernel__lsx_u8(
++    size_t batch, const float* input, float* output,
++    const union xnn_f32_minmax_params params[restrict XNN_MIN_ELEMENTS(1)])
++{
++  assert(batch != 0);
++  assert(batch % sizeof(float) == 0);
++  assert(input != NULL);
++  assert(output != NULL);
++  assert(xnn_simd_size_f32 == 4);
++  const xnn_simd_f32_t vmin = xnn_set1_f32(params->scalar.min);
++  const xnn_simd_f32_t vmax = xnn_set1_f32(params->scalar.max);
++  for (; batch >= 8 * sizeof(float); batch -= 8 * sizeof(float)) {
++    const xnn_simd_f32_t vx0 = xnn_loadu_f32(input + 0 * xnn_simd_size_f32);
++    const xnn_simd_f32_t vx1 = xnn_loadu_f32(input + 1 * xnn_simd_size_f32);
++    xnn_storeu_f32(output + 0 * xnn_simd_size_f32,
++        xnn_min_f32(xnn_max_f32(vx0, vmin), vmax));
++    xnn_storeu_f32(output + 1 * xnn_simd_size_f32,
++        xnn_min_f32(xnn_max_f32(vx1, vmin), vmax));
++    input += 8;
++    output += 8;
++  }
++  for (; batch >= xnn_simd_bytes_f32; batch -= xnn_simd_bytes_f32) {
++    const xnn_simd_f32_t vx = xnn_loadu_f32(input);
++    xnn_storeu_f32(output, xnn_min_f32(xnn_max_f32(vx, vmin), vmax));
++    input += xnn_simd_size_f32;
++    output += xnn_simd_size_f32;
++  }
++  if XNN_UNLIKELY(batch != 0) {
++    const size_t count = batch >> XNN_LOG2_SIZEOF_FLOAT;
++    const xnn_simd_f32_t vx = xnn_load_tail_f32(input, count);
++    xnn_store_tail_f32(output, xnn_min_f32(xnn_max_f32(vx, vmin), vmax), count);
++  }
++}
++void xnn_f32_vclamp_ukernel__lsx_u12(
++    size_t batch, const float* input, float* output,
++    const union xnn_f32_minmax_params params[restrict XNN_MIN_ELEMENTS(1)])
++{
++  assert(batch != 0);
++  assert(batch % sizeof(float) == 0);
++  assert(input != NULL);
++  assert(output != NULL);
++  assert(xnn_simd_size_f32 == 4);
++  const xnn_simd_f32_t vmin = xnn_set1_f32(params->scalar.min);
++  const xnn_simd_f32_t vmax = xnn_set1_f32(params->scalar.max);
++  for (; batch >= 12 * sizeof(float); batch -= 12 * sizeof(float)) {
++    const xnn_simd_f32_t vx0 = xnn_loadu_f32(input + 0 * xnn_simd_size_f32);
++    const xnn_simd_f32_t vx1 = xnn_loadu_f32(input + 1 * xnn_simd_size_f32);
++    const xnn_simd_f32_t vx2 = xnn_loadu_f32(input + 2 * xnn_simd_size_f32);
++    xnn_storeu_f32(output + 0 * xnn_simd_size_f32,
++        xnn_min_f32(xnn_max_f32(vx0, vmin), vmax));
++    xnn_storeu_f32(output + 1 * xnn_simd_size_f32,
++        xnn_min_f32(xnn_max_f32(vx1, vmin), vmax));
++    xnn_storeu_f32(output + 2 * xnn_simd_size_f32,
++        xnn_min_f32(xnn_max_f32(vx2, vmin), vmax));
++    input += 12;
++    output += 12;
++  }
++  for (; batch >= xnn_simd_bytes_f32; batch -= xnn_simd_bytes_f32) {
++    const xnn_simd_f32_t vx = xnn_loadu_f32(input);
++    xnn_storeu_f32(output, xnn_min_f32(xnn_max_f32(vx, vmin), vmax));
++    input += xnn_simd_size_f32;
++    output += xnn_simd_size_f32;
++  }
++  if XNN_UNLIKELY(batch != 0) {
++    const size_t count = batch >> XNN_LOG2_SIZEOF_FLOAT;
++    const xnn_simd_f32_t vx = xnn_load_tail_f32(input, count);
++    xnn_store_tail_f32(output, xnn_min_f32(xnn_max_f32(vx, vmin), vmax), count);
++  }
++}
+diff --git a/src/f32-vclamp/simd.c.in b/src/f32-vclamp/simd.c.in
+new file mode 100644
+index 0000000000..da9aae27a6
+--- /dev/null
++++ b/src/f32-vclamp/simd.c.in
+@@ -0,0 +1,49 @@
++// Copyright 2024 Google LLC
++//
++// This source code is licensed under the BSD-style license found in the
++// LICENSE file in the root directory of this source tree.
++
++$BATCH_TILES = tuple(int(bt) for bt in BATCH_TILES.split(","))
++$SIMD_SIZE = BATCH_TILES[0]
++#include <assert.h>
++#include <stddef.h>
++
++#include "xnnpack/simd/f32-${ARCH}.h"
++#include "xnnpack/common.h"
++#include "xnnpack/vunary.h"
++
++$for BATCH_TILE in BATCH_TILES:
++  void xnn_f32_vclamp_ukernel__${ARCH}_u${BATCH_TILE}(
++      size_t batch, const float* input, float* output,
++      const union xnn_f32_minmax_params params[restrict XNN_MIN_ELEMENTS(1)])
++  {
++    assert(batch != 0);
++    assert(batch % sizeof(float) == 0);
++    assert(input != NULL);
++    assert(output != NULL);
++    assert(xnn_simd_size_f32 == ${SIMD_SIZE});
++    const xnn_simd_f32_t vmin = xnn_set1_f32(params->scalar.min);
++    const xnn_simd_f32_t vmax = xnn_set1_f32(params->scalar.max);
++    $SIMD_TILE = BATCH_TILE // SIMD_SIZE
++    $if SIMD_TILE > 1:
++      for (; batch >= ${BATCH_TILE} * sizeof(float); batch -= ${BATCH_TILE} * sizeof(float)) {
++        $for N in range(SIMD_TILE):
++          const xnn_simd_f32_t vx${N} = xnn_loadu_f32(input + ${N} * xnn_simd_size_f32);
++        $for N in range(SIMD_TILE):
++          xnn_storeu_f32(output + ${N} * xnn_simd_size_f32,
++              xnn_min_f32(xnn_max_f32(vx${N}, vmin), vmax));
++        input += ${BATCH_TILE};
++        output += ${BATCH_TILE};
++      }
++    for (; batch >= xnn_simd_bytes_f32; batch -= xnn_simd_bytes_f32) {
++      const xnn_simd_f32_t vx = xnn_loadu_f32(input);
++      xnn_storeu_f32(output, xnn_min_f32(xnn_max_f32(vx, vmin), vmax));
++      input += xnn_simd_size_f32;
++      output += xnn_simd_size_f32;
++    }
++    if XNN_UNLIKELY(batch != 0) {
++      const size_t count = batch >> XNN_LOG2_SIZEOF_FLOAT;
++      const xnn_simd_f32_t vx = xnn_load_tail_f32(input, count);
++      xnn_store_tail_f32(output, xnn_min_f32(xnn_max_f32(vx, vmin), vmax), count);
++    }
++  }
+diff --git a/src/f32-vneg/f32-vneg.h b/src/f32-vneg/f32-vneg.h
+index fe02e0d833..3833dc6512 100644
+--- a/src/f32-vneg/f32-vneg.h
++++ b/src/f32-vneg/f32-vneg.h
+@@ -56,6 +56,18 @@ XNN_UKERNEL_WITH_PARAMS(0, xnn_f32_vneg_ukernel__wasmsimd_u8, 8, false, float, s
+ XNN_UKERNEL_WITH_PARAMS(0, xnn_f32_vneg_ukernel__wasmsimd_u12, 12, false, float, struct xnn_f32_default_params, NULL)
+ #endif  // XNN_ARCH_WASMSIMD || XNN_ARCH_WASMRELAXEDSIMD
+ 
++#if XNN_ARCH_LOONGARCH && XNN_ENABLE_LOONGARCH_SX
++XNN_UKERNEL_WITH_PARAMS(xnn_arch_loongarch_sx, xnn_f32_vneg_ukernel__lsx_u4, 4, false, float, struct xnn_f32_default_params, NULL)
++XNN_UKERNEL_WITH_PARAMS(xnn_arch_loongarch_sx, xnn_f32_vneg_ukernel__lsx_u8, 8, false, float, struct xnn_f32_default_params, NULL)
++XNN_UKERNEL_WITH_PARAMS(xnn_arch_loongarch_sx, xnn_f32_vneg_ukernel__lsx_u12, 12, false, float, struct xnn_f32_default_params, NULL)
++#endif
++
++#if XNN_ARCH_LOONGARCH && XNN_ENABLE_LOONGARCH_ASX
++XNN_UKERNEL_WITH_PARAMS(xnn_arch_loongarch_asx, xnn_f32_vneg_ukernel__lasx_u8, 8, false, float, struct xnn_f32_default_params, NULL)
++XNN_UKERNEL_WITH_PARAMS(xnn_arch_loongarch_asx, xnn_f32_vneg_ukernel__lasx_u16, 16, false, float, struct xnn_f32_default_params, NULL)
++XNN_UKERNEL_WITH_PARAMS(xnn_arch_loongarch_asx, xnn_f32_vneg_ukernel__lasx_u24, 24, false, float, struct xnn_f32_default_params, NULL)
++#endif
++
+ XNN_UKERNEL_WITH_PARAMS(0, xnn_f32_vneg_ukernel__scalar_u1, 1, false, float, struct xnn_f32_default_params, NULL)
+ XNN_UKERNEL_WITH_PARAMS(0, xnn_f32_vneg_ukernel__scalar_u2, 2, false, float, struct xnn_f32_default_params, NULL)
+ XNN_UKERNEL_WITH_PARAMS(0, xnn_f32_vneg_ukernel__scalar_u4, 4, false, float, struct xnn_f32_default_params, NULL)
+diff --git a/src/f32-vsqr/f32-vsqr.h b/src/f32-vsqr/f32-vsqr.h
+index 6710168cd5..248d7040d4 100644
+--- a/src/f32-vsqr/f32-vsqr.h
++++ b/src/f32-vsqr/f32-vsqr.h
+@@ -56,6 +56,18 @@ XNN_UKERNEL_WITH_PARAMS(0, xnn_f32_vsqr_ukernel__wasmsimd_u8, 8, false, float, s
+ XNN_UKERNEL_WITH_PARAMS(0, xnn_f32_vsqr_ukernel__wasmsimd_u12, 12, false, float, struct xnn_f32_default_params, NULL)
+ #endif  // XNN_ARCH_WASMSIMD || XNN_ARCH_WASMRELAXEDSIMD
+ 
++#if XNN_ARCH_LOONGARCH && XNN_ENABLE_LOONGARCH_SX
++XNN_UKERNEL_WITH_PARAMS(xnn_arch_loongarch_sx, xnn_f32_vsqr_ukernel__lsx_u4, 4, false, float, struct xnn_f32_default_params, NULL)
++XNN_UKERNEL_WITH_PARAMS(xnn_arch_loongarch_sx, xnn_f32_vsqr_ukernel__lsx_u8, 8, false, float, struct xnn_f32_default_params, NULL)
++XNN_UKERNEL_WITH_PARAMS(xnn_arch_loongarch_sx, xnn_f32_vsqr_ukernel__lsx_u12, 12, false, float, struct xnn_f32_default_params, NULL)
++#endif
++
++#if XNN_ARCH_LOONGARCH && XNN_ENABLE_LOONGARCH_ASX
++XNN_UKERNEL_WITH_PARAMS(xnn_arch_loongarch_asx, xnn_f32_vsqr_ukernel__lasx_u8, 8, false, float, struct xnn_f32_default_params, NULL)
++XNN_UKERNEL_WITH_PARAMS(xnn_arch_loongarch_asx, xnn_f32_vsqr_ukernel__lasx_u16, 16, false, float, struct xnn_f32_default_params, NULL)
++XNN_UKERNEL_WITH_PARAMS(xnn_arch_loongarch_asx, xnn_f32_vsqr_ukernel__lasx_u24, 24, false, float, struct xnn_f32_default_params, NULL)
++#endif
++
+ XNN_UKERNEL_WITH_PARAMS(0, xnn_f32_vsqr_ukernel__scalar_u1, 1, false, float, struct xnn_f32_default_params, NULL)
+ XNN_UKERNEL_WITH_PARAMS(0, xnn_f32_vsqr_ukernel__scalar_u2, 2, false, float, struct xnn_f32_default_params, NULL)
+ XNN_UKERNEL_WITH_PARAMS(0, xnn_f32_vsqr_ukernel__scalar_u4, 4, false, float, struct xnn_f32_default_params, NULL)
+diff --git a/src/f32-vunary/gen/f32-vabs-lasx.c b/src/f32-vunary/gen/f32-vabs-lasx.c
+new file mode 100644
+index 0000000000..23fad4be7d
+--- /dev/null
++++ b/src/f32-vunary/gen/f32-vabs-lasx.c
+@@ -0,0 +1,146 @@
++// Auto-generated file. Do not edit!
++//   Template: src/f32-vunary/simd.c.in
++//   Generator: tools/xngen
++//
++// Copyright 2024 Google LLC
++//
++// This source code is licensed under the BSD-style license found in the
++// LICENSE file in the root directory of this source tree.
++
++
++#include <assert.h>
++#include <stddef.h>
++
++#include "xnnpack/simd/f32-lasx.h"
++
++#include "xnnpack/common.h"
++#include "xnnpack/math.h"
++#include "xnnpack/vunary.h"
++#include "xnnpack/microparams.h"
++
++
++void xnn_f32_vabs_ukernel__lasx_u8(
++    size_t batch,
++    const float* input,
++    float* output,
++    const struct xnn_f32_default_params params[restrict XNN_MIN_ELEMENTS(1)])
++{
++  assert(batch != 0);
++  assert(batch % sizeof(float) == 0);
++  assert(input != NULL);
++  assert(output != NULL);
++  assert(xnn_simd_size_f32 == 8);
++
++
++  for (; batch >= xnn_simd_bytes_f32; batch -= xnn_simd_bytes_f32) {
++    const xnn_simd_f32_t vx = xnn_loadu_f32(input);
++    input += xnn_simd_size_f32;
++
++    const xnn_simd_f32_t vy = xnn_abs_f32(vx);
++
++    xnn_storeu_f32(output, vy);
++    output += xnn_simd_size_f32;
++  }
++
++  if XNN_UNLIKELY(batch != 0) {
++    const xnn_simd_f32_t vx =
++        xnn_load_tail_f32(input, batch >> XNN_LOG2_SIZEOF_FLOAT);
++
++    const xnn_simd_f32_t vy = xnn_abs_f32(vx);
++
++    xnn_store_tail_f32(output, vy, batch >> XNN_LOG2_SIZEOF_FLOAT);
++  }
++}
++
++void xnn_f32_vabs_ukernel__lasx_u16(
++    size_t batch,
++    const float* input,
++    float* output,
++    const struct xnn_f32_default_params params[restrict XNN_MIN_ELEMENTS(1)])
++{
++  assert(batch != 0);
++  assert(batch % sizeof(float) == 0);
++  assert(input != NULL);
++  assert(output != NULL);
++  assert(xnn_simd_size_f32 == 8);
++
++  for (; batch >= 16 * sizeof(float); batch -= 16 * sizeof(float)) {
++    const xnn_simd_f32_t vx0 = xnn_loadu_f32(input);
++    const xnn_simd_f32_t vx1 = xnn_loadu_f32(input + 1 * xnn_simd_size_f32);
++    input += 2 * xnn_simd_size_f32;
++
++    const xnn_simd_f32_t vy0 = xnn_abs_f32(vx0);
++    const xnn_simd_f32_t vy1 = xnn_abs_f32(vx1);
++
++    xnn_storeu_f32(output, vy0);
++    xnn_storeu_f32(output + 1 * xnn_simd_size_f32, vy1);
++    output += 2 * xnn_simd_size_f32;
++  }
++
++  for (; batch >= xnn_simd_bytes_f32; batch -= xnn_simd_bytes_f32) {
++    const xnn_simd_f32_t vx = xnn_loadu_f32(input);
++    input += xnn_simd_size_f32;
++
++    const xnn_simd_f32_t vy = xnn_abs_f32(vx);
++
++    xnn_storeu_f32(output, vy);
++    output += xnn_simd_size_f32;
++  }
++
++  if XNN_UNLIKELY(batch != 0) {
++    const xnn_simd_f32_t vx =
++        xnn_load_tail_f32(input, batch >> XNN_LOG2_SIZEOF_FLOAT);
++
++    const xnn_simd_f32_t vy = xnn_abs_f32(vx);
++
++    xnn_store_tail_f32(output, vy, batch >> XNN_LOG2_SIZEOF_FLOAT);
++  }
++}
++
++void xnn_f32_vabs_ukernel__lasx_u24(
++    size_t batch,
++    const float* input,
++    float* output,
++    const struct xnn_f32_default_params params[restrict XNN_MIN_ELEMENTS(1)])
++{
++  assert(batch != 0);
++  assert(batch % sizeof(float) == 0);
++  assert(input != NULL);
++  assert(output != NULL);
++  assert(xnn_simd_size_f32 == 8);
++
++  for (; batch >= 24 * sizeof(float); batch -= 24 * sizeof(float)) {
++    const xnn_simd_f32_t vx0 = xnn_loadu_f32(input);
++    const xnn_simd_f32_t vx1 = xnn_loadu_f32(input + 1 * xnn_simd_size_f32);
++    const xnn_simd_f32_t vx2 = xnn_loadu_f32(input + 2 * xnn_simd_size_f32);
++    input += 3 * xnn_simd_size_f32;
++
++    const xnn_simd_f32_t vy0 = xnn_abs_f32(vx0);
++    const xnn_simd_f32_t vy1 = xnn_abs_f32(vx1);
++    const xnn_simd_f32_t vy2 = xnn_abs_f32(vx2);
++
++    xnn_storeu_f32(output, vy0);
++    xnn_storeu_f32(output + 1 * xnn_simd_size_f32, vy1);
++    xnn_storeu_f32(output + 2 * xnn_simd_size_f32, vy2);
++    output += 3 * xnn_simd_size_f32;
++  }
++
++  for (; batch >= xnn_simd_bytes_f32; batch -= xnn_simd_bytes_f32) {
++    const xnn_simd_f32_t vx = xnn_loadu_f32(input);
++    input += xnn_simd_size_f32;
++
++    const xnn_simd_f32_t vy = xnn_abs_f32(vx);
++
++    xnn_storeu_f32(output, vy);
++    output += xnn_simd_size_f32;
++  }
++
++  if XNN_UNLIKELY(batch != 0) {
++    const xnn_simd_f32_t vx =
++        xnn_load_tail_f32(input, batch >> XNN_LOG2_SIZEOF_FLOAT);
++
++    const xnn_simd_f32_t vy = xnn_abs_f32(vx);
++
++    xnn_store_tail_f32(output, vy, batch >> XNN_LOG2_SIZEOF_FLOAT);
++  }
++}
+diff --git a/src/f32-vunary/gen/f32-vabs-lsx.c b/src/f32-vunary/gen/f32-vabs-lsx.c
+new file mode 100644
+index 0000000000..01e61c4823
+--- /dev/null
++++ b/src/f32-vunary/gen/f32-vabs-lsx.c
+@@ -0,0 +1,146 @@
++// Auto-generated file. Do not edit!
++//   Template: src/f32-vunary/simd.c.in
++//   Generator: tools/xngen
++//
++// Copyright 2024 Google LLC
++//
++// This source code is licensed under the BSD-style license found in the
++// LICENSE file in the root directory of this source tree.
++
++
++#include <assert.h>
++#include <stddef.h>
++
++#include "xnnpack/simd/f32-lsx.h"
++
++#include "xnnpack/common.h"
++#include "xnnpack/math.h"
++#include "xnnpack/vunary.h"
++#include "xnnpack/microparams.h"
++
++
++void xnn_f32_vabs_ukernel__lsx_u4(
++    size_t batch,
++    const float* input,
++    float* output,
++    const struct xnn_f32_default_params params[restrict XNN_MIN_ELEMENTS(1)])
++{
++  assert(batch != 0);
++  assert(batch % sizeof(float) == 0);
++  assert(input != NULL);
++  assert(output != NULL);
++  assert(xnn_simd_size_f32 == 4);
++
++
++  for (; batch >= xnn_simd_bytes_f32; batch -= xnn_simd_bytes_f32) {
++    const xnn_simd_f32_t vx = xnn_loadu_f32(input);
++    input += xnn_simd_size_f32;
++
++    const xnn_simd_f32_t vy = xnn_abs_f32(vx);
++
++    xnn_storeu_f32(output, vy);
++    output += xnn_simd_size_f32;
++  }
++
++  if XNN_UNLIKELY(batch != 0) {
++    const xnn_simd_f32_t vx =
++        xnn_load_tail_f32(input, batch >> XNN_LOG2_SIZEOF_FLOAT);
++
++    const xnn_simd_f32_t vy = xnn_abs_f32(vx);
++
++    xnn_store_tail_f32(output, vy, batch >> XNN_LOG2_SIZEOF_FLOAT);
++  }
++}
++
++void xnn_f32_vabs_ukernel__lsx_u8(
++    size_t batch,
++    const float* input,
++    float* output,
++    const struct xnn_f32_default_params params[restrict XNN_MIN_ELEMENTS(1)])
++{
++  assert(batch != 0);
++  assert(batch % sizeof(float) == 0);
++  assert(input != NULL);
++  assert(output != NULL);
++  assert(xnn_simd_size_f32 == 4);
++
++  for (; batch >= 8 * sizeof(float); batch -= 8 * sizeof(float)) {
++    const xnn_simd_f32_t vx0 = xnn_loadu_f32(input);
++    const xnn_simd_f32_t vx1 = xnn_loadu_f32(input + 1 * xnn_simd_size_f32);
++    input += 2 * xnn_simd_size_f32;
++
++    const xnn_simd_f32_t vy0 = xnn_abs_f32(vx0);
++    const xnn_simd_f32_t vy1 = xnn_abs_f32(vx1);
++
++    xnn_storeu_f32(output, vy0);
++    xnn_storeu_f32(output + 1 * xnn_simd_size_f32, vy1);
++    output += 2 * xnn_simd_size_f32;
++  }
++
++  for (; batch >= xnn_simd_bytes_f32; batch -= xnn_simd_bytes_f32) {
++    const xnn_simd_f32_t vx = xnn_loadu_f32(input);
++    input += xnn_simd_size_f32;
++
++    const xnn_simd_f32_t vy = xnn_abs_f32(vx);
++
++    xnn_storeu_f32(output, vy);
++    output += xnn_simd_size_f32;
++  }
++
++  if XNN_UNLIKELY(batch != 0) {
++    const xnn_simd_f32_t vx =
++        xnn_load_tail_f32(input, batch >> XNN_LOG2_SIZEOF_FLOAT);
++
++    const xnn_simd_f32_t vy = xnn_abs_f32(vx);
++
++    xnn_store_tail_f32(output, vy, batch >> XNN_LOG2_SIZEOF_FLOAT);
++  }
++}
++
++void xnn_f32_vabs_ukernel__lsx_u12(
++    size_t batch,
++    const float* input,
++    float* output,
++    const struct xnn_f32_default_params params[restrict XNN_MIN_ELEMENTS(1)])
++{
++  assert(batch != 0);
++  assert(batch % sizeof(float) == 0);
++  assert(input != NULL);
++  assert(output != NULL);
++  assert(xnn_simd_size_f32 == 4);
++
++  for (; batch >= 12 * sizeof(float); batch -= 12 * sizeof(float)) {
++    const xnn_simd_f32_t vx0 = xnn_loadu_f32(input);
++    const xnn_simd_f32_t vx1 = xnn_loadu_f32(input + 1 * xnn_simd_size_f32);
++    const xnn_simd_f32_t vx2 = xnn_loadu_f32(input + 2 * xnn_simd_size_f32);
++    input += 3 * xnn_simd_size_f32;
++
++    const xnn_simd_f32_t vy0 = xnn_abs_f32(vx0);
++    const xnn_simd_f32_t vy1 = xnn_abs_f32(vx1);
++    const xnn_simd_f32_t vy2 = xnn_abs_f32(vx2);
++
++    xnn_storeu_f32(output, vy0);
++    xnn_storeu_f32(output + 1 * xnn_simd_size_f32, vy1);
++    xnn_storeu_f32(output + 2 * xnn_simd_size_f32, vy2);
++    output += 3 * xnn_simd_size_f32;
++  }
++
++  for (; batch >= xnn_simd_bytes_f32; batch -= xnn_simd_bytes_f32) {
++    const xnn_simd_f32_t vx = xnn_loadu_f32(input);
++    input += xnn_simd_size_f32;
++
++    const xnn_simd_f32_t vy = xnn_abs_f32(vx);
++
++    xnn_storeu_f32(output, vy);
++    output += xnn_simd_size_f32;
++  }
++
++  if XNN_UNLIKELY(batch != 0) {
++    const xnn_simd_f32_t vx =
++        xnn_load_tail_f32(input, batch >> XNN_LOG2_SIZEOF_FLOAT);
++
++    const xnn_simd_f32_t vy = xnn_abs_f32(vx);
++
++    xnn_store_tail_f32(output, vy, batch >> XNN_LOG2_SIZEOF_FLOAT);
++  }
++}
+diff --git a/src/f32-vunary/gen/f32-vneg-lasx.c b/src/f32-vunary/gen/f32-vneg-lasx.c
+new file mode 100644
+index 0000000000..27e5148553
+--- /dev/null
++++ b/src/f32-vunary/gen/f32-vneg-lasx.c
+@@ -0,0 +1,146 @@
++// Auto-generated file. Do not edit!
++//   Template: src/f32-vunary/simd.c.in
++//   Generator: tools/xngen
++//
++// Copyright 2024 Google LLC
++//
++// This source code is licensed under the BSD-style license found in the
++// LICENSE file in the root directory of this source tree.
++
++
++#include <assert.h>
++#include <stddef.h>
++
++#include "xnnpack/simd/f32-lasx.h"
++
++#include "xnnpack/common.h"
++#include "xnnpack/math.h"
++#include "xnnpack/vunary.h"
++#include "xnnpack/microparams.h"
++
++
++void xnn_f32_vneg_ukernel__lasx_u8(
++    size_t batch,
++    const float* input,
++    float* output,
++    const struct xnn_f32_default_params params[restrict XNN_MIN_ELEMENTS(1)])
++{
++  assert(batch != 0);
++  assert(batch % sizeof(float) == 0);
++  assert(input != NULL);
++  assert(output != NULL);
++  assert(xnn_simd_size_f32 == 8);
++
++
++  for (; batch >= xnn_simd_bytes_f32; batch -= xnn_simd_bytes_f32) {
++    const xnn_simd_f32_t vx = xnn_loadu_f32(input);
++    input += xnn_simd_size_f32;
++
++    const xnn_simd_f32_t vy = xnn_neg_f32(vx);
++
++    xnn_storeu_f32(output, vy);
++    output += xnn_simd_size_f32;
++  }
++
++  if XNN_UNLIKELY(batch != 0) {
++    const xnn_simd_f32_t vx =
++        xnn_load_tail_f32(input, batch >> XNN_LOG2_SIZEOF_FLOAT);
++
++    const xnn_simd_f32_t vy = xnn_neg_f32(vx);
++
++    xnn_store_tail_f32(output, vy, batch >> XNN_LOG2_SIZEOF_FLOAT);
++  }
++}
++
++void xnn_f32_vneg_ukernel__lasx_u16(
++    size_t batch,
++    const float* input,
++    float* output,
++    const struct xnn_f32_default_params params[restrict XNN_MIN_ELEMENTS(1)])
++{
++  assert(batch != 0);
++  assert(batch % sizeof(float) == 0);
++  assert(input != NULL);
++  assert(output != NULL);
++  assert(xnn_simd_size_f32 == 8);
++
++  for (; batch >= 16 * sizeof(float); batch -= 16 * sizeof(float)) {
++    const xnn_simd_f32_t vx0 = xnn_loadu_f32(input);
++    const xnn_simd_f32_t vx1 = xnn_loadu_f32(input + 1 * xnn_simd_size_f32);
++    input += 2 * xnn_simd_size_f32;
++
++    const xnn_simd_f32_t vy0 = xnn_neg_f32(vx0);
++    const xnn_simd_f32_t vy1 = xnn_neg_f32(vx1);
++
++    xnn_storeu_f32(output, vy0);
++    xnn_storeu_f32(output + 1 * xnn_simd_size_f32, vy1);
++    output += 2 * xnn_simd_size_f32;
++  }
++
++  for (; batch >= xnn_simd_bytes_f32; batch -= xnn_simd_bytes_f32) {
++    const xnn_simd_f32_t vx = xnn_loadu_f32(input);
++    input += xnn_simd_size_f32;
++
++    const xnn_simd_f32_t vy = xnn_neg_f32(vx);
++
++    xnn_storeu_f32(output, vy);
++    output += xnn_simd_size_f32;
++  }
++
++  if XNN_UNLIKELY(batch != 0) {
++    const xnn_simd_f32_t vx =
++        xnn_load_tail_f32(input, batch >> XNN_LOG2_SIZEOF_FLOAT);
++
++    const xnn_simd_f32_t vy = xnn_neg_f32(vx);
++
++    xnn_store_tail_f32(output, vy, batch >> XNN_LOG2_SIZEOF_FLOAT);
++  }
++}
++
++void xnn_f32_vneg_ukernel__lasx_u24(
++    size_t batch,
++    const float* input,
++    float* output,
++    const struct xnn_f32_default_params params[restrict XNN_MIN_ELEMENTS(1)])
++{
++  assert(batch != 0);
++  assert(batch % sizeof(float) == 0);
++  assert(input != NULL);
++  assert(output != NULL);
++  assert(xnn_simd_size_f32 == 8);
++
++  for (; batch >= 24 * sizeof(float); batch -= 24 * sizeof(float)) {
++    const xnn_simd_f32_t vx0 = xnn_loadu_f32(input);
++    const xnn_simd_f32_t vx1 = xnn_loadu_f32(input + 1 * xnn_simd_size_f32);
++    const xnn_simd_f32_t vx2 = xnn_loadu_f32(input + 2 * xnn_simd_size_f32);
++    input += 3 * xnn_simd_size_f32;
++
++    const xnn_simd_f32_t vy0 = xnn_neg_f32(vx0);
++    const xnn_simd_f32_t vy1 = xnn_neg_f32(vx1);
++    const xnn_simd_f32_t vy2 = xnn_neg_f32(vx2);
++
++    xnn_storeu_f32(output, vy0);
++    xnn_storeu_f32(output + 1 * xnn_simd_size_f32, vy1);
++    xnn_storeu_f32(output + 2 * xnn_simd_size_f32, vy2);
++    output += 3 * xnn_simd_size_f32;
++  }
++
++  for (; batch >= xnn_simd_bytes_f32; batch -= xnn_simd_bytes_f32) {
++    const xnn_simd_f32_t vx = xnn_loadu_f32(input);
++    input += xnn_simd_size_f32;
++
++    const xnn_simd_f32_t vy = xnn_neg_f32(vx);
++
++    xnn_storeu_f32(output, vy);
++    output += xnn_simd_size_f32;
++  }
++
++  if XNN_UNLIKELY(batch != 0) {
++    const xnn_simd_f32_t vx =
++        xnn_load_tail_f32(input, batch >> XNN_LOG2_SIZEOF_FLOAT);
++
++    const xnn_simd_f32_t vy = xnn_neg_f32(vx);
++
++    xnn_store_tail_f32(output, vy, batch >> XNN_LOG2_SIZEOF_FLOAT);
++  }
++}
+diff --git a/src/f32-vunary/gen/f32-vneg-lsx.c b/src/f32-vunary/gen/f32-vneg-lsx.c
+new file mode 100644
+index 0000000000..66be49b421
+--- /dev/null
++++ b/src/f32-vunary/gen/f32-vneg-lsx.c
+@@ -0,0 +1,146 @@
++// Auto-generated file. Do not edit!
++//   Template: src/f32-vunary/simd.c.in
++//   Generator: tools/xngen
++//
++// Copyright 2024 Google LLC
++//
++// This source code is licensed under the BSD-style license found in the
++// LICENSE file in the root directory of this source tree.
++
++
++#include <assert.h>
++#include <stddef.h>
++
++#include "xnnpack/simd/f32-lsx.h"
++
++#include "xnnpack/common.h"
++#include "xnnpack/math.h"
++#include "xnnpack/vunary.h"
++#include "xnnpack/microparams.h"
++
++
++void xnn_f32_vneg_ukernel__lsx_u4(
++    size_t batch,
++    const float* input,
++    float* output,
++    const struct xnn_f32_default_params params[restrict XNN_MIN_ELEMENTS(1)])
++{
++  assert(batch != 0);
++  assert(batch % sizeof(float) == 0);
++  assert(input != NULL);
++  assert(output != NULL);
++  assert(xnn_simd_size_f32 == 4);
++
++
++  for (; batch >= xnn_simd_bytes_f32; batch -= xnn_simd_bytes_f32) {
++    const xnn_simd_f32_t vx = xnn_loadu_f32(input);
++    input += xnn_simd_size_f32;
++
++    const xnn_simd_f32_t vy = xnn_neg_f32(vx);
++
++    xnn_storeu_f32(output, vy);
++    output += xnn_simd_size_f32;
++  }
++
++  if XNN_UNLIKELY(batch != 0) {
++    const xnn_simd_f32_t vx =
++        xnn_load_tail_f32(input, batch >> XNN_LOG2_SIZEOF_FLOAT);
++
++    const xnn_simd_f32_t vy = xnn_neg_f32(vx);
++
++    xnn_store_tail_f32(output, vy, batch >> XNN_LOG2_SIZEOF_FLOAT);
++  }
++}
++
++void xnn_f32_vneg_ukernel__lsx_u8(
++    size_t batch,
++    const float* input,
++    float* output,
++    const struct xnn_f32_default_params params[restrict XNN_MIN_ELEMENTS(1)])
++{
++  assert(batch != 0);
++  assert(batch % sizeof(float) == 0);
++  assert(input != NULL);
++  assert(output != NULL);
++  assert(xnn_simd_size_f32 == 4);
++
++  for (; batch >= 8 * sizeof(float); batch -= 8 * sizeof(float)) {
++    const xnn_simd_f32_t vx0 = xnn_loadu_f32(input);
++    const xnn_simd_f32_t vx1 = xnn_loadu_f32(input + 1 * xnn_simd_size_f32);
++    input += 2 * xnn_simd_size_f32;
++
++    const xnn_simd_f32_t vy0 = xnn_neg_f32(vx0);
++    const xnn_simd_f32_t vy1 = xnn_neg_f32(vx1);
++
++    xnn_storeu_f32(output, vy0);
++    xnn_storeu_f32(output + 1 * xnn_simd_size_f32, vy1);
++    output += 2 * xnn_simd_size_f32;
++  }
++
++  for (; batch >= xnn_simd_bytes_f32; batch -= xnn_simd_bytes_f32) {
++    const xnn_simd_f32_t vx = xnn_loadu_f32(input);
++    input += xnn_simd_size_f32;
++
++    const xnn_simd_f32_t vy = xnn_neg_f32(vx);
++
++    xnn_storeu_f32(output, vy);
++    output += xnn_simd_size_f32;
++  }
++
++  if XNN_UNLIKELY(batch != 0) {
++    const xnn_simd_f32_t vx =
++        xnn_load_tail_f32(input, batch >> XNN_LOG2_SIZEOF_FLOAT);
++
++    const xnn_simd_f32_t vy = xnn_neg_f32(vx);
++
++    xnn_store_tail_f32(output, vy, batch >> XNN_LOG2_SIZEOF_FLOAT);
++  }
++}
++
++void xnn_f32_vneg_ukernel__lsx_u12(
++    size_t batch,
++    const float* input,
++    float* output,
++    const struct xnn_f32_default_params params[restrict XNN_MIN_ELEMENTS(1)])
++{
++  assert(batch != 0);
++  assert(batch % sizeof(float) == 0);
++  assert(input != NULL);
++  assert(output != NULL);
++  assert(xnn_simd_size_f32 == 4);
++
++  for (; batch >= 12 * sizeof(float); batch -= 12 * sizeof(float)) {
++    const xnn_simd_f32_t vx0 = xnn_loadu_f32(input);
++    const xnn_simd_f32_t vx1 = xnn_loadu_f32(input + 1 * xnn_simd_size_f32);
++    const xnn_simd_f32_t vx2 = xnn_loadu_f32(input + 2 * xnn_simd_size_f32);
++    input += 3 * xnn_simd_size_f32;
++
++    const xnn_simd_f32_t vy0 = xnn_neg_f32(vx0);
++    const xnn_simd_f32_t vy1 = xnn_neg_f32(vx1);
++    const xnn_simd_f32_t vy2 = xnn_neg_f32(vx2);
++
++    xnn_storeu_f32(output, vy0);
++    xnn_storeu_f32(output + 1 * xnn_simd_size_f32, vy1);
++    xnn_storeu_f32(output + 2 * xnn_simd_size_f32, vy2);
++    output += 3 * xnn_simd_size_f32;
++  }
++
++  for (; batch >= xnn_simd_bytes_f32; batch -= xnn_simd_bytes_f32) {
++    const xnn_simd_f32_t vx = xnn_loadu_f32(input);
++    input += xnn_simd_size_f32;
++
++    const xnn_simd_f32_t vy = xnn_neg_f32(vx);
++
++    xnn_storeu_f32(output, vy);
++    output += xnn_simd_size_f32;
++  }
++
++  if XNN_UNLIKELY(batch != 0) {
++    const xnn_simd_f32_t vx =
++        xnn_load_tail_f32(input, batch >> XNN_LOG2_SIZEOF_FLOAT);
++
++    const xnn_simd_f32_t vy = xnn_neg_f32(vx);
++
++    xnn_store_tail_f32(output, vy, batch >> XNN_LOG2_SIZEOF_FLOAT);
++  }
++}
+diff --git a/src/f32-vunary/gen/f32-vsqr-lasx.c b/src/f32-vunary/gen/f32-vsqr-lasx.c
+new file mode 100644
+index 0000000000..26cf8a0a0d
+--- /dev/null
++++ b/src/f32-vunary/gen/f32-vsqr-lasx.c
+@@ -0,0 +1,146 @@
++// Auto-generated file. Do not edit!
++//   Template: src/f32-vunary/simd.c.in
++//   Generator: tools/xngen
++//
++// Copyright 2024 Google LLC
++//
++// This source code is licensed under the BSD-style license found in the
++// LICENSE file in the root directory of this source tree.
++
++
++#include <assert.h>
++#include <stddef.h>
++
++#include "xnnpack/simd/f32-lasx.h"
++
++#include "xnnpack/common.h"
++#include "xnnpack/math.h"
++#include "xnnpack/vunary.h"
++#include "xnnpack/microparams.h"
++
++
++void xnn_f32_vsqr_ukernel__lasx_u8(
++    size_t batch,
++    const float* input,
++    float* output,
++    const struct xnn_f32_default_params params[restrict XNN_MIN_ELEMENTS(1)])
++{
++  assert(batch != 0);
++  assert(batch % sizeof(float) == 0);
++  assert(input != NULL);
++  assert(output != NULL);
++  assert(xnn_simd_size_f32 == 8);
++
++
++  for (; batch >= xnn_simd_bytes_f32; batch -= xnn_simd_bytes_f32) {
++    const xnn_simd_f32_t vx = xnn_loadu_f32(input);
++    input += xnn_simd_size_f32;
++
++    const xnn_simd_f32_t vy = xnn_mul_f32(vx, vx);
++
++    xnn_storeu_f32(output, vy);
++    output += xnn_simd_size_f32;
++  }
++
++  if XNN_UNLIKELY(batch != 0) {
++    const xnn_simd_f32_t vx =
++        xnn_load_tail_f32(input, batch >> XNN_LOG2_SIZEOF_FLOAT);
++
++    const xnn_simd_f32_t vy = xnn_mul_f32(vx, vx);
++
++    xnn_store_tail_f32(output, vy, batch >> XNN_LOG2_SIZEOF_FLOAT);
++  }
++}
++
++void xnn_f32_vsqr_ukernel__lasx_u16(
++    size_t batch,
++    const float* input,
++    float* output,
++    const struct xnn_f32_default_params params[restrict XNN_MIN_ELEMENTS(1)])
++{
++  assert(batch != 0);
++  assert(batch % sizeof(float) == 0);
++  assert(input != NULL);
++  assert(output != NULL);
++  assert(xnn_simd_size_f32 == 8);
++
++  for (; batch >= 16 * sizeof(float); batch -= 16 * sizeof(float)) {
++    const xnn_simd_f32_t vx0 = xnn_loadu_f32(input);
++    const xnn_simd_f32_t vx1 = xnn_loadu_f32(input + 1 * xnn_simd_size_f32);
++    input += 2 * xnn_simd_size_f32;
++
++    const xnn_simd_f32_t vy0 = xnn_mul_f32(vx0, vx0);
++    const xnn_simd_f32_t vy1 = xnn_mul_f32(vx1, vx1);
++
++    xnn_storeu_f32(output, vy0);
++    xnn_storeu_f32(output + 1 * xnn_simd_size_f32, vy1);
++    output += 2 * xnn_simd_size_f32;
++  }
++
++  for (; batch >= xnn_simd_bytes_f32; batch -= xnn_simd_bytes_f32) {
++    const xnn_simd_f32_t vx = xnn_loadu_f32(input);
++    input += xnn_simd_size_f32;
++
++    const xnn_simd_f32_t vy = xnn_mul_f32(vx, vx);
++
++    xnn_storeu_f32(output, vy);
++    output += xnn_simd_size_f32;
++  }
++
++  if XNN_UNLIKELY(batch != 0) {
++    const xnn_simd_f32_t vx =
++        xnn_load_tail_f32(input, batch >> XNN_LOG2_SIZEOF_FLOAT);
++
++    const xnn_simd_f32_t vy = xnn_mul_f32(vx, vx);
++
++    xnn_store_tail_f32(output, vy, batch >> XNN_LOG2_SIZEOF_FLOAT);
++  }
++}
++
++void xnn_f32_vsqr_ukernel__lasx_u24(
++    size_t batch,
++    const float* input,
++    float* output,
++    const struct xnn_f32_default_params params[restrict XNN_MIN_ELEMENTS(1)])
++{
++  assert(batch != 0);
++  assert(batch % sizeof(float) == 0);
++  assert(input != NULL);
++  assert(output != NULL);
++  assert(xnn_simd_size_f32 == 8);
++
++  for (; batch >= 24 * sizeof(float); batch -= 24 * sizeof(float)) {
++    const xnn_simd_f32_t vx0 = xnn_loadu_f32(input);
++    const xnn_simd_f32_t vx1 = xnn_loadu_f32(input + 1 * xnn_simd_size_f32);
++    const xnn_simd_f32_t vx2 = xnn_loadu_f32(input + 2 * xnn_simd_size_f32);
++    input += 3 * xnn_simd_size_f32;
++
++    const xnn_simd_f32_t vy0 = xnn_mul_f32(vx0, vx0);
++    const xnn_simd_f32_t vy1 = xnn_mul_f32(vx1, vx1);
++    const xnn_simd_f32_t vy2 = xnn_mul_f32(vx2, vx2);
++
++    xnn_storeu_f32(output, vy0);
++    xnn_storeu_f32(output + 1 * xnn_simd_size_f32, vy1);
++    xnn_storeu_f32(output + 2 * xnn_simd_size_f32, vy2);
++    output += 3 * xnn_simd_size_f32;
++  }
++
++  for (; batch >= xnn_simd_bytes_f32; batch -= xnn_simd_bytes_f32) {
++    const xnn_simd_f32_t vx = xnn_loadu_f32(input);
++    input += xnn_simd_size_f32;
++
++    const xnn_simd_f32_t vy = xnn_mul_f32(vx, vx);
++
++    xnn_storeu_f32(output, vy);
++    output += xnn_simd_size_f32;
++  }
++
++  if XNN_UNLIKELY(batch != 0) {
++    const xnn_simd_f32_t vx =
++        xnn_load_tail_f32(input, batch >> XNN_LOG2_SIZEOF_FLOAT);
++
++    const xnn_simd_f32_t vy = xnn_mul_f32(vx, vx);
++
++    xnn_store_tail_f32(output, vy, batch >> XNN_LOG2_SIZEOF_FLOAT);
++  }
++}
+diff --git a/src/f32-vunary/gen/f32-vsqr-lsx.c b/src/f32-vunary/gen/f32-vsqr-lsx.c
+new file mode 100644
+index 0000000000..8d377feef8
+--- /dev/null
++++ b/src/f32-vunary/gen/f32-vsqr-lsx.c
+@@ -0,0 +1,146 @@
++// Auto-generated file. Do not edit!
++//   Template: src/f32-vunary/simd.c.in
++//   Generator: tools/xngen
++//
++// Copyright 2024 Google LLC
++//
++// This source code is licensed under the BSD-style license found in the
++// LICENSE file in the root directory of this source tree.
++
++
++#include <assert.h>
++#include <stddef.h>
++
++#include "xnnpack/simd/f32-lsx.h"
++
++#include "xnnpack/common.h"
++#include "xnnpack/math.h"
++#include "xnnpack/vunary.h"
++#include "xnnpack/microparams.h"
++
++
++void xnn_f32_vsqr_ukernel__lsx_u4(
++    size_t batch,
++    const float* input,
++    float* output,
++    const struct xnn_f32_default_params params[restrict XNN_MIN_ELEMENTS(1)])
++{
++  assert(batch != 0);
++  assert(batch % sizeof(float) == 0);
++  assert(input != NULL);
++  assert(output != NULL);
++  assert(xnn_simd_size_f32 == 4);
++
++
++  for (; batch >= xnn_simd_bytes_f32; batch -= xnn_simd_bytes_f32) {
++    const xnn_simd_f32_t vx = xnn_loadu_f32(input);
++    input += xnn_simd_size_f32;
++
++    const xnn_simd_f32_t vy = xnn_mul_f32(vx, vx);
++
++    xnn_storeu_f32(output, vy);
++    output += xnn_simd_size_f32;
++  }
++
++  if XNN_UNLIKELY(batch != 0) {
++    const xnn_simd_f32_t vx =
++        xnn_load_tail_f32(input, batch >> XNN_LOG2_SIZEOF_FLOAT);
++
++    const xnn_simd_f32_t vy = xnn_mul_f32(vx, vx);
++
++    xnn_store_tail_f32(output, vy, batch >> XNN_LOG2_SIZEOF_FLOAT);
++  }
++}
++
++void xnn_f32_vsqr_ukernel__lsx_u8(
++    size_t batch,
++    const float* input,
++    float* output,
++    const struct xnn_f32_default_params params[restrict XNN_MIN_ELEMENTS(1)])
++{
++  assert(batch != 0);
++  assert(batch % sizeof(float) == 0);
++  assert(input != NULL);
++  assert(output != NULL);
++  assert(xnn_simd_size_f32 == 4);
++
++  for (; batch >= 8 * sizeof(float); batch -= 8 * sizeof(float)) {
++    const xnn_simd_f32_t vx0 = xnn_loadu_f32(input);
++    const xnn_simd_f32_t vx1 = xnn_loadu_f32(input + 1 * xnn_simd_size_f32);
++    input += 2 * xnn_simd_size_f32;
++
++    const xnn_simd_f32_t vy0 = xnn_mul_f32(vx0, vx0);
++    const xnn_simd_f32_t vy1 = xnn_mul_f32(vx1, vx1);
++
++    xnn_storeu_f32(output, vy0);
++    xnn_storeu_f32(output + 1 * xnn_simd_size_f32, vy1);
++    output += 2 * xnn_simd_size_f32;
++  }
++
++  for (; batch >= xnn_simd_bytes_f32; batch -= xnn_simd_bytes_f32) {
++    const xnn_simd_f32_t vx = xnn_loadu_f32(input);
++    input += xnn_simd_size_f32;
++
++    const xnn_simd_f32_t vy = xnn_mul_f32(vx, vx);
++
++    xnn_storeu_f32(output, vy);
++    output += xnn_simd_size_f32;
++  }
++
++  if XNN_UNLIKELY(batch != 0) {
++    const xnn_simd_f32_t vx =
++        xnn_load_tail_f32(input, batch >> XNN_LOG2_SIZEOF_FLOAT);
++
++    const xnn_simd_f32_t vy = xnn_mul_f32(vx, vx);
++
++    xnn_store_tail_f32(output, vy, batch >> XNN_LOG2_SIZEOF_FLOAT);
++  }
++}
++
++void xnn_f32_vsqr_ukernel__lsx_u12(
++    size_t batch,
++    const float* input,
++    float* output,
++    const struct xnn_f32_default_params params[restrict XNN_MIN_ELEMENTS(1)])
++{
++  assert(batch != 0);
++  assert(batch % sizeof(float) == 0);
++  assert(input != NULL);
++  assert(output != NULL);
++  assert(xnn_simd_size_f32 == 4);
++
++  for (; batch >= 12 * sizeof(float); batch -= 12 * sizeof(float)) {
++    const xnn_simd_f32_t vx0 = xnn_loadu_f32(input);
++    const xnn_simd_f32_t vx1 = xnn_loadu_f32(input + 1 * xnn_simd_size_f32);
++    const xnn_simd_f32_t vx2 = xnn_loadu_f32(input + 2 * xnn_simd_size_f32);
++    input += 3 * xnn_simd_size_f32;
++
++    const xnn_simd_f32_t vy0 = xnn_mul_f32(vx0, vx0);
++    const xnn_simd_f32_t vy1 = xnn_mul_f32(vx1, vx1);
++    const xnn_simd_f32_t vy2 = xnn_mul_f32(vx2, vx2);
++
++    xnn_storeu_f32(output, vy0);
++    xnn_storeu_f32(output + 1 * xnn_simd_size_f32, vy1);
++    xnn_storeu_f32(output + 2 * xnn_simd_size_f32, vy2);
++    output += 3 * xnn_simd_size_f32;
++  }
++
++  for (; batch >= xnn_simd_bytes_f32; batch -= xnn_simd_bytes_f32) {
++    const xnn_simd_f32_t vx = xnn_loadu_f32(input);
++    input += xnn_simd_size_f32;
++
++    const xnn_simd_f32_t vy = xnn_mul_f32(vx, vx);
++
++    xnn_storeu_f32(output, vy);
++    output += xnn_simd_size_f32;
++  }
++
++  if XNN_UNLIKELY(batch != 0) {
++    const xnn_simd_f32_t vx =
++        xnn_load_tail_f32(input, batch >> XNN_LOG2_SIZEOF_FLOAT);
++
++    const xnn_simd_f32_t vy = xnn_mul_f32(vx, vx);
++
++    xnn_store_tail_f32(output, vy, batch >> XNN_LOG2_SIZEOF_FLOAT);
++  }
++}
+diff --git a/src/xnnpack/common.h b/src/xnnpack/common.h
+index 101bd3d408..b68ba8b6de 100644
+--- a/src/xnnpack/common.h
++++ b/src/xnnpack/common.h
+@@ -45,6 +45,12 @@
+   #define XNN_ARCH_PPC64 0
+ #endif
+ 
++#if defined(__loongarch64) || (defined(__loongarch__) && __loongarch_grlen == 64)
++  #define XNN_ARCH_LOONGARCH 1
++#else
++  #define XNN_ARCH_LOONGARCH 0
++#endif
++
+ #if defined(__riscv) || defined(__riscv__)
+   #define XNN_ARCH_RISCV 1
+ #else
+diff --git a/src/xnnpack/hardware-config.h b/src/xnnpack/hardware-config.h
+index c28340bc0f..f77acc0127 100644
+--- a/src/xnnpack/hardware-config.h
++++ b/src/xnnpack/hardware-config.h
+@@ -17,6 +17,8 @@ extern "C" {
+ 
+ // These flags should be sorted by preference (a < b ==> a slower than b).
+ enum xnn_arch_flags {
++  // Generic scalar targets have no architecture-specific feature bits.
++  xnn_arch_none = 0,
+ #if XNN_ARCH_ARM || XNN_ARCH_ARM64
+   xnn_arch_arm_v6 = 1 << 0,
+   xnn_arch_arm_vfpv2 = 1 << 1,
+@@ -55,6 +57,10 @@ enum xnn_arch_flags {
+   xnn_arch_x86_avx512amx = 1 << 16,
+   xnn_arch_x86_avx512fp16 = 1 << 17,
+ #endif
++#if XNN_ARCH_LOONGARCH
++  xnn_arch_loongarch_sx = 1 << 0,
++  xnn_arch_loongarch_asx = 1 << 1,
++#endif
+ #if XNN_ARCH_RISCV
+   xnn_arch_riscv_vector = 1 << 0,
+   xnn_arch_riscv_vector_fp16_arith = 1 << 1,
+@@ -123,6 +129,10 @@ struct xnn_hardware_config {
+   bool use_x86_avx256vnni;
+   bool use_x86_avx256vnnigfni;
+ #endif
++#if XNN_ARCH_LOONGARCH
++  bool use_loongarch_sx;
++  bool use_loongarch_asx;
++#endif
+ #if XNN_ARCH_RISCV
+   bool use_riscv_vector;
+   bool use_riscv_vector_fp16_arith;
+diff --git a/src/xnnpack/simd/f32-lasx.h b/src/xnnpack/simd/f32-lasx.h
+new file mode 100644
+index 0000000000..d8b4d47f52
+--- /dev/null
++++ b/src/xnnpack/simd/f32-lasx.h
+@@ -0,0 +1,167 @@
++// Copyright 2024 Google LLC
++//
++// This source code is licensed under the BSD-style license found in the
++// LICENSE file in the root directory of this source tree.
++
++#ifndef __XNNPACK_SRC_XNNPACK_SIMD_F32_LASX_H_
++#define __XNNPACK_SRC_XNNPACK_SIMD_F32_LASX_H_
++
++#include <assert.h>
++#include <stddef.h>
++#include <stdint.h>
++#include <string.h>
++#include <lasxintrin.h>
++
++#include "xnnpack/common.h"
++
++typedef __m256 xnn_simd_f32_t;
++#define xnn_simd_size_f32 8
++#define xnn_simd_log2_size_f32 3
++#define xnn_simd_bytes_f32 (xnn_simd_size_f32 * sizeof(float))
++#define XNN_SIMD_HAS_NATIVE_FMA 1
++#define XNN_SIMD_SHIFTS_ARE_MACROS 1
++
++static XNN_INLINE xnn_simd_f32_t xnn_set1_f32(float v) {
++  uint32_t bits;
++  memcpy(&bits, &v, sizeof(bits));
++  return (__m256) __lasx_xvreplgr2vr_w(bits);
++}
++
++#define XNN_SIMD_CONST_F32(var, val) \
++  const xnn_simd_f32_t var = xnn_set1_f32(val);
++#define XNN_SIMD_CONST_F32_FROM_INT32(var, val) \
++  const xnn_simd_f32_t var = (__m256) __lasx_xvreplgr2vr_w(val);
++
++#define xnn_sll_f32(a, bits) \
++  ((__m256) __lasx_xvslli_w((__m256i) (a), bits))
++#define xnn_srl_f32(a, bits) \
++  ((__m256) __lasx_xvsrli_w((__m256i) (a), bits))
++#define xnn_sra_f32(a, bits) \
++  ((__m256) __lasx_xvsrai_w((__m256i) (a), bits))
++
++#include "xnnpack/simd/f32-generic-functions.h"
++
++static XNN_INLINE xnn_simd_f32_t xnn_zero_f32(void) {
++  return (__m256) __lasx_xvreplgr2vr_w(0);
++}
++
++static XNN_INLINE xnn_simd_f32_t xnn_add_f32(
++    xnn_simd_f32_t a, xnn_simd_f32_t b) {
++  return __lasx_xvfadd_s(a, b);
++}
++
++static XNN_INLINE xnn_simd_f32_t xnn_sub_f32(
++    xnn_simd_f32_t a, xnn_simd_f32_t b) {
++  return __lasx_xvfsub_s(a, b);
++}
++
++static XNN_INLINE xnn_simd_f32_t xnn_mul_f32(
++    xnn_simd_f32_t a, xnn_simd_f32_t b) {
++  return __lasx_xvfmul_s(a, b);
++}
++
++static XNN_INLINE xnn_simd_f32_t xnn_div_f32(
++    xnn_simd_f32_t a, xnn_simd_f32_t b) {
++  return __lasx_xvfdiv_s(a, b);
++}
++
++static XNN_INLINE xnn_simd_f32_t xnn_max_f32(
++    xnn_simd_f32_t a, xnn_simd_f32_t b) {
++  return __lasx_xvfmax_s(a, b);
++}
++
++static XNN_INLINE xnn_simd_f32_t xnn_min_f32(
++    xnn_simd_f32_t a, xnn_simd_f32_t b) {
++  return __lasx_xvfmin_s(a, b);
++}
++
++static XNN_INLINE xnn_simd_f32_t xnn_and_f32(
++    xnn_simd_f32_t a, xnn_simd_f32_t b) {
++  return (__m256) __lasx_xvand_v((__m256i) a, (__m256i) b);
++}
++
++static XNN_INLINE xnn_simd_f32_t xnn_or_f32(
++    xnn_simd_f32_t a, xnn_simd_f32_t b) {
++  return (__m256) __lasx_xvor_v((__m256i) a, (__m256i) b);
++}
++
++static XNN_INLINE xnn_simd_f32_t xnn_xor_f32(
++    xnn_simd_f32_t a, xnn_simd_f32_t b) {
++  return (__m256) __lasx_xvxor_v((__m256i) a, (__m256i) b);
++}
++
++static XNN_INLINE xnn_simd_f32_t xnn_abs_f32(xnn_simd_f32_t a) {
++  XNN_SIMD_CONST_F32_FROM_INT32(mask, 0x7FFFFFFF)
++  return xnn_and_f32(a, mask);
++}
++
++static XNN_INLINE xnn_simd_f32_t xnn_neg_f32(xnn_simd_f32_t a) {
++  XNN_SIMD_CONST_F32_FROM_INT32(mask, 0x80000000U)
++  return xnn_xor_f32(a, mask);
++}
++
++static XNN_INLINE xnn_simd_f32_t xnn_fmadd_f32(
++    xnn_simd_f32_t a, xnn_simd_f32_t b, xnn_simd_f32_t c) {
++  return __lasx_xvfmadd_s(a, b, c);
++}
++
++static XNN_INLINE xnn_simd_f32_t xnn_fmsub_f32(
++    xnn_simd_f32_t a, xnn_simd_f32_t b, xnn_simd_f32_t c) {
++  return __lasx_xvfmsub_s(a, b, c);
++}
++
++static XNN_INLINE xnn_simd_f32_t xnn_fnmadd_f32(
++    xnn_simd_f32_t a, xnn_simd_f32_t b, xnn_simd_f32_t c) {
++  return __lasx_xvfmadd_s(xnn_neg_f32(a), b, c);
++}
++
++static XNN_INLINE xnn_simd_f32_t xnn_cmpeq_f32(
++    xnn_simd_f32_t a, xnn_simd_f32_t b) {
++  return (__m256) __lasx_xvfcmp_ceq_s(a, b);
++}
++
++// Reciprocal-estimate refinement policies are not defined for this backend.
++#define XNN_SIMD_HAVE_RCP_F32 0
++#define XNN_SIMD_HAVE_RSQRT_F32 0
++
++static XNN_INLINE xnn_simd_f32_t xnn_getexp_f32(xnn_simd_f32_t a) {
++  return xnn_generic_getexp_f32(a);
++}
++
++static XNN_INLINE xnn_simd_f32_t xnn_loadu_f32(const float* ptr) {
++  return (__m256) __lasx_xvld(ptr, 0);
++}
++
++static XNN_INLINE xnn_simd_f32_t xnn_load_f32(const float* ptr) {
++  return xnn_loadu_f32(ptr);
++}
++
++static XNN_INLINE void xnn_storeu_f32(float* ptr, xnn_simd_f32_t v) {
++  __lasx_xvst((__m256i) v, ptr, 0);
++}
++
++static XNN_INLINE void xnn_store_f32(float* ptr, xnn_simd_f32_t v) {
++  xnn_storeu_f32(ptr, v);
++}
++
++static XNN_INLINE xnn_simd_f32_t xnn_set1_or_load_f32(const float* ptr) {
++  return xnn_set1_f32(*ptr);
++}
++
++static XNN_INLINE xnn_simd_f32_t xnn_load_tail_f32(
++    const float* input, size_t num_elements) {
++  assert(num_elements > 0 && num_elements < xnn_simd_size_f32);
++  float lanes[xnn_simd_size_f32] = {0};
++  memcpy(lanes, input, num_elements * sizeof(float));
++  return xnn_loadu_f32(lanes);
++}
++
++static XNN_INLINE void xnn_store_tail_f32(
++    float* output, xnn_simd_f32_t v, size_t num_elements) {
++  assert(num_elements > 0 && num_elements < xnn_simd_size_f32);
++  float lanes[xnn_simd_size_f32];
++  xnn_storeu_f32(lanes, v);
++  memcpy(output, lanes, num_elements * sizeof(float));
++}
++
++#endif  // __XNNPACK_SRC_XNNPACK_SIMD_F32_LASX_H_
+diff --git a/src/xnnpack/simd/f32-lsx.h b/src/xnnpack/simd/f32-lsx.h
+new file mode 100644
+index 0000000000..25afd5c9e2
+--- /dev/null
++++ b/src/xnnpack/simd/f32-lsx.h
+@@ -0,0 +1,167 @@
++// Copyright 2024 Google LLC
++//
++// This source code is licensed under the BSD-style license found in the
++// LICENSE file in the root directory of this source tree.
++
++#ifndef __XNNPACK_SRC_XNNPACK_SIMD_F32_LSX_H_
++#define __XNNPACK_SRC_XNNPACK_SIMD_F32_LSX_H_
++
++#include <assert.h>
++#include <stddef.h>
++#include <stdint.h>
++#include <string.h>
++#include <lsxintrin.h>
++
++#include "xnnpack/common.h"
++
++typedef __m128 xnn_simd_f32_t;
++#define xnn_simd_size_f32 4
++#define xnn_simd_log2_size_f32 2
++#define xnn_simd_bytes_f32 (xnn_simd_size_f32 * sizeof(float))
++#define XNN_SIMD_HAS_NATIVE_FMA 1
++#define XNN_SIMD_SHIFTS_ARE_MACROS 1
++
++static XNN_INLINE xnn_simd_f32_t xnn_set1_f32(float v) {
++  uint32_t bits;
++  memcpy(&bits, &v, sizeof(bits));
++  return (__m128) __lsx_vreplgr2vr_w(bits);
++}
++
++#define XNN_SIMD_CONST_F32(var, val) \
++  const xnn_simd_f32_t var = xnn_set1_f32(val);
++#define XNN_SIMD_CONST_F32_FROM_INT32(var, val) \
++  const xnn_simd_f32_t var = (__m128) __lsx_vreplgr2vr_w(val);
++
++#define xnn_sll_f32(a, bits) \
++  ((__m128) __lsx_vslli_w((__m128i) (a), bits))
++#define xnn_srl_f32(a, bits) \
++  ((__m128) __lsx_vsrli_w((__m128i) (a), bits))
++#define xnn_sra_f32(a, bits) \
++  ((__m128) __lsx_vsrai_w((__m128i) (a), bits))
++
++#include "xnnpack/simd/f32-generic-functions.h"
++
++static XNN_INLINE xnn_simd_f32_t xnn_zero_f32(void) {
++  return (__m128) __lsx_vreplgr2vr_w(0);
++}
++
++static XNN_INLINE xnn_simd_f32_t xnn_add_f32(
++    xnn_simd_f32_t a, xnn_simd_f32_t b) {
++  return __lsx_vfadd_s(a, b);
++}
++
++static XNN_INLINE xnn_simd_f32_t xnn_sub_f32(
++    xnn_simd_f32_t a, xnn_simd_f32_t b) {
++  return __lsx_vfsub_s(a, b);
++}
++
++static XNN_INLINE xnn_simd_f32_t xnn_mul_f32(
++    xnn_simd_f32_t a, xnn_simd_f32_t b) {
++  return __lsx_vfmul_s(a, b);
++}
++
++static XNN_INLINE xnn_simd_f32_t xnn_div_f32(
++    xnn_simd_f32_t a, xnn_simd_f32_t b) {
++  return __lsx_vfdiv_s(a, b);
++}
++
++static XNN_INLINE xnn_simd_f32_t xnn_max_f32(
++    xnn_simd_f32_t a, xnn_simd_f32_t b) {
++  return __lsx_vfmax_s(a, b);
++}
++
++static XNN_INLINE xnn_simd_f32_t xnn_min_f32(
++    xnn_simd_f32_t a, xnn_simd_f32_t b) {
++  return __lsx_vfmin_s(a, b);
++}
++
++static XNN_INLINE xnn_simd_f32_t xnn_and_f32(
++    xnn_simd_f32_t a, xnn_simd_f32_t b) {
++  return (__m128) __lsx_vand_v((__m128i) a, (__m128i) b);
++}
++
++static XNN_INLINE xnn_simd_f32_t xnn_or_f32(
++    xnn_simd_f32_t a, xnn_simd_f32_t b) {
++  return (__m128) __lsx_vor_v((__m128i) a, (__m128i) b);
++}
++
++static XNN_INLINE xnn_simd_f32_t xnn_xor_f32(
++    xnn_simd_f32_t a, xnn_simd_f32_t b) {
++  return (__m128) __lsx_vxor_v((__m128i) a, (__m128i) b);
++}
++
++static XNN_INLINE xnn_simd_f32_t xnn_abs_f32(xnn_simd_f32_t a) {
++  XNN_SIMD_CONST_F32_FROM_INT32(mask, 0x7FFFFFFF)
++  return xnn_and_f32(a, mask);
++}
++
++static XNN_INLINE xnn_simd_f32_t xnn_neg_f32(xnn_simd_f32_t a) {
++  XNN_SIMD_CONST_F32_FROM_INT32(mask, 0x80000000U)
++  return xnn_xor_f32(a, mask);
++}
++
++static XNN_INLINE xnn_simd_f32_t xnn_fmadd_f32(
++    xnn_simd_f32_t a, xnn_simd_f32_t b, xnn_simd_f32_t c) {
++  return __lsx_vfmadd_s(a, b, c);
++}
++
++static XNN_INLINE xnn_simd_f32_t xnn_fmsub_f32(
++    xnn_simd_f32_t a, xnn_simd_f32_t b, xnn_simd_f32_t c) {
++  return __lsx_vfmsub_s(a, b, c);
++}
++
++static XNN_INLINE xnn_simd_f32_t xnn_fnmadd_f32(
++    xnn_simd_f32_t a, xnn_simd_f32_t b, xnn_simd_f32_t c) {
++  return __lsx_vfmadd_s(xnn_neg_f32(a), b, c);
++}
++
++static XNN_INLINE xnn_simd_f32_t xnn_cmpeq_f32(
++    xnn_simd_f32_t a, xnn_simd_f32_t b) {
++  return (__m128) __lsx_vfcmp_ceq_s(a, b);
++}
++
++// Reciprocal-estimate refinement policies are not defined for this backend.
++#define XNN_SIMD_HAVE_RCP_F32 0
++#define XNN_SIMD_HAVE_RSQRT_F32 0
++
++static XNN_INLINE xnn_simd_f32_t xnn_getexp_f32(xnn_simd_f32_t a) {
++  return xnn_generic_getexp_f32(a);
++}
++
++static XNN_INLINE xnn_simd_f32_t xnn_loadu_f32(const float* ptr) {
++  return (__m128) __lsx_vld(ptr, 0);
++}
++
++static XNN_INLINE xnn_simd_f32_t xnn_load_f32(const float* ptr) {
++  return xnn_loadu_f32(ptr);
++}
++
++static XNN_INLINE void xnn_storeu_f32(float* ptr, xnn_simd_f32_t v) {
++  __lsx_vst((__m128i) v, ptr, 0);
++}
++
++static XNN_INLINE void xnn_store_f32(float* ptr, xnn_simd_f32_t v) {
++  xnn_storeu_f32(ptr, v);
++}
++
++static XNN_INLINE xnn_simd_f32_t xnn_set1_or_load_f32(const float* ptr) {
++  return xnn_set1_f32(*ptr);
++}
++
++static XNN_INLINE xnn_simd_f32_t xnn_load_tail_f32(
++    const float* input, size_t num_elements) {
++  assert(num_elements > 0 && num_elements < xnn_simd_size_f32);
++  float lanes[xnn_simd_size_f32] = {0};
++  memcpy(lanes, input, num_elements * sizeof(float));
++  return xnn_loadu_f32(lanes);
++}
++
++static XNN_INLINE void xnn_store_tail_f32(
++    float* output, xnn_simd_f32_t v, size_t num_elements) {
++  assert(num_elements > 0 && num_elements < xnn_simd_size_f32);
++  float lanes[xnn_simd_size_f32];
++  xnn_storeu_f32(lanes, v);
++  memcpy(output, lanes, num_elements * sizeof(float));
++}
++
++#endif  // __XNNPACK_SRC_XNNPACK_SIMD_F32_LSX_H_
+diff --git a/tools/update-microkernels.py b/tools/update-microkernels.py
+index e6ecd944c7..6a3c611a83 100755
+--- a/tools/update-microkernels.py
++++ b/tools/update-microkernels.py
+@@ -53,6 +53,8 @@ _ISA_LIST = frozenset({
+     'fp16arith',
+     'hexagon',
+     'hvx',
++    'lsx',
++    'lasx',
+     'neon',
+     'neonbf16',
+     'neondot',

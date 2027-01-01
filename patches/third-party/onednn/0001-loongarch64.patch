@@ -1,0 +1,1319 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 7311eb3fd8..f978da07e5 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -76,6 +76,8 @@ if(NOT DNNL_TARGET_ARCH)
+         set(DNNL_TARGET_ARCH "S390X")
+     elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(rv.*|RV.*|riscv.*|RISCV.*)")
+         set(DNNL_TARGET_ARCH "RV64")
++    elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(loongarch64|LOONGARCH64)$")
++        set(DNNL_TARGET_ARCH "LOONGARCH64")
+     else()
+         set(DNNL_TARGET_ARCH "X64")
+     endif()
+diff --git a/cmake/platform.cmake b/cmake/platform.cmake
+index 684ab25c94..6e8b8775b1 100644
+--- a/cmake/platform.cmake
++++ b/cmake/platform.cmake
+@@ -364,6 +364,8 @@ elseif(UNIX OR MINGW)
+              if (CMAKE_SYSTEM_PROCESSOR STREQUAL CMAKE_HOST_SYSTEM_PROCESSOR)
+                  append(DEF_ARCH_OPT_FLAGS "-march=native")
+              endif()
++        elseif(DNNL_TARGET_ARCH STREQUAL "LOONGARCH64")
++             append(DEF_ARCH_OPT_FLAGS "-march=loongarch64 -mno-lsx -mno-lasx")
+         elseif(DNNL_TARGET_ARCH STREQUAL "RV64")
+              append(DEF_ARCH_OPT_FLAGS "${RV64_MARCH_FLAG}")
+         elseif(DNNL_TARGET_ARCH STREQUAL "X64")
+@@ -423,6 +425,8 @@ elseif(UNIX OR MINGW)
+             if (CMAKE_SYSTEM_PROCESSOR STREQUAL CMAKE_HOST_SYSTEM_PROCESSOR)
+                 append(DEF_ARCH_OPT_FLAGS "-march=native")
+             endif()
++        elseif(DNNL_TARGET_ARCH STREQUAL "LOONGARCH64")
++            append(DEF_ARCH_OPT_FLAGS "-march=loongarch64 -mno-lsx -mno-lasx")
+         elseif(DNNL_TARGET_ARCH STREQUAL "RV64")
+             append(DEF_ARCH_OPT_FLAGS "${RV64_MARCH_FLAG}")
+         elseif(DNNL_TARGET_ARCH STREQUAL "X64")
+diff --git a/src/cpu/CMakeLists.txt b/src/cpu/CMakeLists.txt
+index 10f8b417b3..675ab00557 100644
+--- a/src/cpu/CMakeLists.txt
++++ b/src/cpu/CMakeLists.txt
+@@ -165,3 +165,7 @@ endif()
+ if (DNNL_TARGET_ARCH STREQUAL "RV64")
+     add_subdirectory(rv64)
+ endif()
++
++if (DNNL_TARGET_ARCH STREQUAL "LOONGARCH64")
++    add_subdirectory(loongarch64)
++endif()
+diff --git a/src/cpu/cpu_binary_list.cpp b/src/cpu/cpu_binary_list.cpp
+index 24f437b152..f9c9a55fc1 100644
+--- a/src/cpu/cpu_binary_list.cpp
++++ b/src/cpu/cpu_binary_list.cpp
+@@ -29,6 +29,9 @@ using namespace dnnl::impl::cpu::aarch64;
+ #elif DNNL_RV64
+ #include "cpu/rv64/jit_uni_binary.hpp"
+ using namespace dnnl::impl::cpu::rv64;
++#elif DNNL_LOONGARCH64
++#include "cpu/loongarch64/simd_binary.hpp"
++using namespace dnnl::impl::cpu::loongarch64;
+ #endif
+ 
+ namespace dnnl {
+@@ -43,6 +46,8 @@ constexpr impl_list_item_t impl_list[] = REG_BINARY_P({
+         CPU_INSTANCE_X64(jit_uni_binary_t)
+         CPU_INSTANCE_AARCH64(jit_uni_binary_t)
+         CPU_INSTANCE_RV64(jit_uni_binary_t)
++        CPU_INSTANCE_LOONGARCH64(simd_binary_t<lasx>)
++        CPU_INSTANCE_LOONGARCH64(simd_binary_t<lsx>)
+         CPU_INSTANCE(ref_binary_t)
+         /* eol */
+         nullptr,
+diff --git a/src/cpu/cpu_eltwise_list.cpp b/src/cpu/cpu_eltwise_list.cpp
+index 119a61c037..932a3fe101 100644
+--- a/src/cpu/cpu_eltwise_list.cpp
++++ b/src/cpu/cpu_eltwise_list.cpp
+@@ -32,6 +32,9 @@ using namespace dnnl::impl::cpu::aarch64;
+ #elif DNNL_RV64
+ #include "cpu/rv64/jit_uni_eltwise.hpp"
+ using namespace dnnl::impl::cpu::rv64;
++#elif DNNL_LOONGARCH64
++#include "cpu/loongarch64/simd_eltwise.hpp"
++using namespace dnnl::impl::cpu::loongarch64;
+ #endif
+ 
+ namespace dnnl {
+@@ -64,6 +67,8 @@ const std::map<pk_impl_key_t, std::vector<impl_list_item_t>> &impl_list_map() {
+             CPU_INSTANCE_RV64(jit_uni_eltwise_fwd_t<v>)
+             CPU_INSTANCE_RV64(jit_uni_eltwise_fwd_t<zvfh>)
+             CPU_INSTANCE_RV64(jit_uni_eltwise_fwd_t<zvfbfwma>)
++            CPU_INSTANCE_LOONGARCH64(simd_eltwise_fwd_t<lasx>)
++            CPU_INSTANCE_LOONGARCH64(simd_eltwise_fwd_t<lsx>)
+             CPU_INSTANCE(ref_eltwise_fwd_t)
+             nullptr,
+         }},
+diff --git a/src/cpu/cpu_engine.hpp b/src/cpu/cpu_engine.hpp
+index 62f28a1ef7..6a023326dc 100644
+--- a/src/cpu/cpu_engine.hpp
++++ b/src/cpu/cpu_engine.hpp
+@@ -47,6 +47,7 @@
+     DNNL_AARCH64_KAI_ONLY(CPU_INSTANCE(__VA_ARGS__))
+ #define CPU_INSTANCE_X64_ZEN(...) DNNL_X64_ZEN(CPU_INSTANCE(__VA_ARGS__))
+ #define CPU_INSTANCE_RV64(...) DNNL_RV64_ONLY(CPU_INSTANCE(__VA_ARGS__))
++#define CPU_INSTANCE_LOONGARCH64(...) DNNL_LOONGARCH64_ONLY(CPU_INSTANCE(__VA_ARGS__))
+ #define CPU_INSTANCE_PPC64(...) DNNL_PPC64_ONLY(CPU_INSTANCE(__VA_ARGS__))
+ 
+ #if DNNL_EXPERIMENTAL_GROUPED_MEMORY
+diff --git a/src/cpu/gemm/gemm.cpp b/src/cpu/gemm/gemm.cpp
+index cab3a2cad1..b25b483aef 100644
+--- a/src/cpu/gemm/gemm.cpp
++++ b/src/cpu/gemm/gemm.cpp
+@@ -51,6 +51,9 @@ using namespace dnnl::impl::cpu::ppc64;
+ #include "cpu/rv64/cpu_isa_traits.hpp"
+ #include "cpu/rv64/gemm/rvv_gemm_f32.hpp"
+ using namespace dnnl::impl::cpu::rv64;
++#elif DNNL_LOONGARCH64
++#include "cpu/loongarch64/gemm/gemm_f32.hpp"
++#include "cpu/loongarch64/gemm/gemm_x8s32.hpp"
+ #endif
+ 
+ namespace dnnl {
+@@ -158,6 +161,12 @@ dnnl_status_t extended_sgemm(const char *transa, const char *transb,
+                 beta, C, ldc, bias);
+ #endif
+ 
++#if DNNL_LOONGARCH64
++    status = loongarch64::gemm_f32(
++            transa, transb, M, N, K, alpha, A, lda, B, ldb, beta, C, ldc, bias);
++    if (status != status::unimplemented) return status;
++#endif
++
+     return ref_gemm<float>(
+             transa, transb, M, N, K, alpha, A, lda, B, ldb, beta, C, ldc, bias);
+ }
+@@ -234,6 +243,12 @@ dnnl_status_t gemm_s8u8s32(const char *transa, const char *transb,
+ #endif
+ #endif
+ 
++#if DNNL_LOONGARCH64
++    status = loongarch64::gemm_x8s32(transa, transb, offsetc, M, N, K,
++            alpha, A, LDA, *ao, B, LDB, *bo, true, beta, C, LDC, co);
++    if (status != status::unimplemented) return status;
++#endif
++
+     return ref_gemm_s8x8s32(transa, transb, offsetc, M, N, K, alpha, A, LDA, ao,
+             B, LDB, bo, beta, C, LDC, co);
+ }
+@@ -282,6 +297,12 @@ dnnl_status_t gemm_s8s8s32(const char *transa, const char *transb,
+ #endif
+ #endif
+ 
++#if DNNL_LOONGARCH64
++    status = loongarch64::gemm_x8s32(transa, transb, offsetc, M, N, K,
++            alpha, A, LDA, *ao, B, LDB, *bo, false, beta, C, LDC, co);
++    if (status != status::unimplemented) return status;
++#endif
++
+     return ref_gemm_s8x8s32(transa, transb, offsetc, M, N, K, alpha, A, LDA, ao,
+             B, LDB, bo, beta, C, LDC, co);
+ }
+diff --git a/src/cpu/loongarch64/CMakeLists.txt b/src/cpu/loongarch64/CMakeLists.txt
+new file mode 100644
+index 0000000000..bcc8225574
+--- /dev/null
++++ b/src/cpu/loongarch64/CMakeLists.txt
+@@ -0,0 +1,37 @@
++# SPDX-License-Identifier: Apache-2.0
++
++include(CheckCXXSourceCompiles)
++include(CMakePushCheckState)
++
++cmake_push_check_state(RESET)
++set(CMAKE_REQUIRED_FLAGS "-mlsx -mno-lasx")
++check_cxx_source_compiles("
++    #include <lsxintrin.h>
++    int main() { __m128 a = {}; return (int)__lsx_vfmadd_s(a,a,a)[0]; }"
++    DNNL_LOONGARCH64_LSX)
++set(CMAKE_REQUIRED_FLAGS "-mlasx")
++check_cxx_source_compiles("
++    #include <lasxintrin.h>
++    int main() { __m256 a = {}; return (int)__lasx_xvfmadd_s(a,a,a)[0]; }"
++    DNNL_LOONGARCH64_LASX)
++cmake_pop_check_state()
++
++set(SOURCES cpu_isa_traits.cpp gemm/gemm_f32.cpp gemm/gemm_x8s32.cpp simd_primitives.cpp)
++if(DNNL_LOONGARCH64_LSX)
++    list(APPEND SOURCES gemm/gemm_f32_lsx.cpp gemm/gemm_x8s32_lsx.cpp simd_lsx.cpp)
++    set_source_files_properties(gemm/gemm_f32_lsx.cpp gemm/gemm_x8s32_lsx.cpp simd_lsx.cpp
++        PROPERTIES COMPILE_OPTIONS "-mlsx;-mno-lasx")
++endif()
++if(DNNL_LOONGARCH64_LASX)
++    list(APPEND SOURCES gemm/gemm_f32_lasx.cpp gemm/gemm_x8s32_lasx.cpp simd_lasx.cpp)
++    set_source_files_properties(gemm/gemm_f32_lasx.cpp gemm/gemm_x8s32_lasx.cpp simd_lasx.cpp
++        PROPERTIES COMPILE_OPTIONS "-mlasx")
++endif()
++
++set(OBJ_LIB ${LIB_PACKAGE_NAME}_cpu_loongarch64)
++add_library(${OBJ_LIB} OBJECT ${SOURCES})
++target_compile_definitions(${OBJ_LIB} PRIVATE
++    DNNL_LOONGARCH64_LSX=$<BOOL:${DNNL_LOONGARCH64_LSX}>
++    DNNL_LOONGARCH64_LASX=$<BOOL:${DNNL_LOONGARCH64_LASX}>)
++set_property(GLOBAL APPEND PROPERTY DNNL_LIB_DEPS
++    $<TARGET_OBJECTS:${OBJ_LIB}>)
+diff --git a/src/cpu/loongarch64/cpu_isa_traits.cpp b/src/cpu/loongarch64/cpu_isa_traits.cpp
+new file mode 100644
+index 0000000000..30793a889a
+--- /dev/null
++++ b/src/cpu/loongarch64/cpu_isa_traits.cpp
+@@ -0,0 +1,42 @@
++// SPDX-License-Identifier: Apache-2.0
++#include "cpu/loongarch64/cpu_isa_traits.hpp"
++
++#if defined(__linux__)
++#include <sys/auxv.h>
++#endif
++
++namespace dnnl {
++namespace impl {
++namespace cpu {
++namespace loongarch64 {
++
++bool mayiuse(cpu_isa_t isa) {
++#if defined(__linux__)
++    // Linux LoongArch UAPI HWCAP bits: LSX=4, LASX=5.
++    static const unsigned long hwcap = getauxval(AT_HWCAP);
++    return isa != isa_undef && (hwcap & isa) == isa;
++#else
++    return false;
++#endif
++}
++
++const char *get_isa_info() {
++    if (mayiuse(lasx)) return "LoongArch64 LASX";
++    if (mayiuse(lsx)) return "LoongArch64 LSX";
++    return "LoongArch64";
++}
++
++bool has_optimized_gemm() {
++#if DNNL_LOONGARCH64_LASX
++    if (mayiuse(lasx)) return true;
++#endif
++#if DNNL_LOONGARCH64_LSX
++    if (mayiuse(lsx)) return true;
++#endif
++    return false;
++}
++
++} // namespace loongarch64
++} // namespace cpu
++} // namespace impl
++} // namespace dnnl
+diff --git a/src/cpu/loongarch64/cpu_isa_traits.hpp b/src/cpu/loongarch64/cpu_isa_traits.hpp
+new file mode 100644
+index 0000000000..b8bd0ed853
+--- /dev/null
++++ b/src/cpu/loongarch64/cpu_isa_traits.hpp
+@@ -0,0 +1,25 @@
++// SPDX-License-Identifier: Apache-2.0
++#ifndef CPU_LOONGARCH64_CPU_ISA_TRAITS_HPP
++#define CPU_LOONGARCH64_CPU_ISA_TRAITS_HPP
++
++namespace dnnl {
++namespace impl {
++namespace cpu {
++namespace loongarch64 {
++
++enum cpu_isa_t : unsigned {
++    isa_undef = 0,
++    lsx = 1u << 4,
++    lasx = lsx | (1u << 5),
++};
++
++bool mayiuse(cpu_isa_t isa);
++const char *get_isa_info();
++bool has_optimized_gemm();
++
++} // namespace loongarch64
++} // namespace cpu
++} // namespace impl
++} // namespace dnnl
++
++#endif
+diff --git a/src/cpu/loongarch64/gemm/gemm_f32.cpp b/src/cpu/loongarch64/gemm/gemm_f32.cpp
+new file mode 100644
+index 0000000000..cc6aab740b
+--- /dev/null
++++ b/src/cpu/loongarch64/gemm/gemm_f32.cpp
+@@ -0,0 +1,63 @@
++// SPDX-License-Identifier: Apache-2.0
++#include "common/dnnl_thread.hpp"
++#include "common/utils.hpp"
++#include "cpu/loongarch64/cpu_isa_traits.hpp"
++#include "cpu/loongarch64/gemm/gemm_f32.hpp"
++
++namespace dnnl {
++namespace impl {
++namespace cpu {
++namespace loongarch64 {
++
++status_t gemm_f32(const char *transa, const char *transb, const dim_t *M,
++        const dim_t *N, const dim_t *K, const float *alpha, const float *A,
++        const dim_t *lda, const float *B, const dim_t *ldb, const float *beta,
++        float *C, const dim_t *ldc, const float *bias) {
++    if (!utils::one_of(*transa, 'n', 'N', 't', 'T')
++            || !utils::one_of(*transb, 'n', 'N', 't', 'T'))
++        return status::unimplemented;
++    if (*M == 0 || *N == 0) return status::success;
++
++    gemm_f32_kernel_t kernel = nullptr;
++    dim_t rows = 0;
++#if DNNL_LOONGARCH64_LASX
++    if (mayiuse(lasx)) {
++        kernel = gemm_f32_lasx;
++        rows = 8;
++    }
++#endif
++#if DNNL_LOONGARCH64_LSX
++    if (!kernel && mayiuse(lsx)) {
++        kernel = gemm_f32_lsx;
++        rows = 4;
++    }
++#endif
++    if (!kernel) return status::unimplemented;
++
++    if (*K == 0 || *alpha == 0.0f) {
++        parallel_nd(*M, *N, [&](dim_t i, dim_t j) {
++            float value = *beta == 0.0f ? 0.0f : *beta * C[i + j * *ldc];
++            C[i + j * *ldc] = value + (bias ? bias[i] : 0.0f);
++        });
++        return status::success;
++    }
++
++    const bool ta = utils::one_of(*transa, 'T', 't');
++    const bool tb = utils::one_of(*transb, 'T', 't');
++    constexpr dim_t cols = 4;
++    parallel_nd(utils::div_up(*M, rows), utils::div_up(*N, cols),
++            [&](dim_t mi, dim_t ni) {
++                const dim_t m = mi * rows, n = ni * cols;
++                kernel(ta, tb, nstl::min(rows, *M - m),
++                        nstl::min(cols, *N - n), *K, *alpha,
++                        A + (ta ? m * *lda : m), *lda,
++                        B + (tb ? n : n * *ldb), *ldb, *beta,
++                        C + m + n * *ldc, *ldc, bias ? bias + m : nullptr);
++            });
++    return status::success;
++}
++
++} // namespace loongarch64
++} // namespace cpu
++} // namespace impl
++} // namespace dnnl
+diff --git a/src/cpu/loongarch64/gemm/gemm_f32.hpp b/src/cpu/loongarch64/gemm/gemm_f32.hpp
+new file mode 100644
+index 0000000000..6745be325e
+--- /dev/null
++++ b/src/cpu/loongarch64/gemm/gemm_f32.hpp
+@@ -0,0 +1,33 @@
++// SPDX-License-Identifier: Apache-2.0
++#ifndef CPU_LOONGARCH64_GEMM_F32_HPP
++#define CPU_LOONGARCH64_GEMM_F32_HPP
++
++#include "common/c_types_map.hpp"
++
++namespace dnnl {
++namespace impl {
++namespace cpu {
++namespace loongarch64 {
++
++status_t gemm_f32(const char *transa, const char *transb, const dim_t *M,
++        const dim_t *N, const dim_t *K, const float *alpha, const float *A,
++        const dim_t *lda, const float *B, const dim_t *ldb, const float *beta,
++        float *C, const dim_t *ldc, const float *bias);
++
++// A column-major tile, with at most four columns. The vector kernels
++// handle row and column tails without reading outside logical matrices.
++using gemm_f32_kernel_t = void (*)(bool, bool, dim_t, dim_t, dim_t, float,
++        const float *, dim_t, const float *, dim_t, float, float *, dim_t,
++        const float *);
++
++void gemm_f32_lsx(bool, bool, dim_t, dim_t, dim_t, float, const float *,
++        dim_t, const float *, dim_t, float, float *, dim_t, const float *);
++void gemm_f32_lasx(bool, bool, dim_t, dim_t, dim_t, float, const float *,
++        dim_t, const float *, dim_t, float, float *, dim_t, const float *);
++
++} // namespace loongarch64
++} // namespace cpu
++} // namespace impl
++} // namespace dnnl
++
++#endif
+diff --git a/src/cpu/loongarch64/gemm/gemm_f32_kernel.hpp b/src/cpu/loongarch64/gemm/gemm_f32_kernel.hpp
+new file mode 100644
+index 0000000000..90705b0341
+--- /dev/null
++++ b/src/cpu/loongarch64/gemm/gemm_f32_kernel.hpp
+@@ -0,0 +1,83 @@
++// SPDX-License-Identifier: Apache-2.0
++#ifndef CPU_LOONGARCH64_GEMM_F32_KERNEL_HPP
++#define CPU_LOONGARCH64_GEMM_F32_KERNEL_HPP
++
++#include "cpu/loongarch64/gemm/gemm_f32.hpp"
++
++namespace dnnl {
++namespace impl {
++namespace cpu {
++namespace loongarch64 {
++
++template <typename V, int NC>
++void gemm_f32_tile(bool ta, bool tb, dim_t m, dim_t k, float alpha,
++        const float *a, dim_t lda, const float *b, dim_t ldb, float beta,
++        float *c, dim_t ldc, const float *bias) {
++    using vec = typename V::type;
++    vec acc[NC];
++    for (int j = 0; j < NC; ++j)
++        acc[j] = V::broadcast(0.0f);
++    if (alpha != 0.0f) {
++        for (dim_t p = 0; p < k; ++p) {
++            vec av;
++            if (!ta && m == V::lanes) {
++                av = V::load(a + p * lda);
++            } else {
++                float tmp[V::lanes] = {};
++                for (dim_t i = 0; i < m; ++i)
++                    tmp[i] = ta ? a[p + i * lda] : a[i + p * lda];
++                av = V::load(tmp);
++            }
++            for (int j = 0; j < NC; ++j) {
++                const float bv = tb ? b[j + p * ldb] : b[p + j * ldb];
++                acc[j] = V::fma(av, V::broadcast(bv), acc[j]);
++            }
++        }
++    }
++    for (int j = 0; j < NC; ++j) {
++        if (m == V::lanes) {
++            vec out = (alpha == 0.0f || k == 0) ? V::broadcast(0.0f)
++                                               : V::mul(acc[j], V::broadcast(alpha));
++            if (beta != 0.0f)
++                out = V::add(out, V::mul(V::load(c + j * ldc), V::broadcast(beta)));
++            if (bias) out = V::add(out, V::load(bias));
++            V::store(c + j * ldc, out);
++            continue;
++        }
++        float out[V::lanes];
++        V::store(out, acc[j]);
++        for (dim_t i = 0; i < m; ++i) {
++            float value = (alpha == 0.0f || k == 0) ? 0.0f : alpha * out[i];
++            if (beta != 0.0f) value += beta * c[i + j * ldc];
++            if (bias) value += bias[i];
++            c[i + j * ldc] = value;
++        }
++    }
++}
++
++template <typename V>
++void gemm_f32_kernel(bool ta, bool tb, dim_t m, dim_t n, dim_t k,
++        float alpha, const float *a, dim_t lda, const float *b, dim_t ldb,
++        float beta, float *c, dim_t ldc, const float *bias) {
++    switch (n) {
++        case 4:
++            gemm_f32_tile<V, 4>(ta, tb, m, k, alpha, a, lda, b, ldb, beta, c, ldc, bias);
++            break;
++        case 3:
++            gemm_f32_tile<V, 3>(ta, tb, m, k, alpha, a, lda, b, ldb, beta, c, ldc, bias);
++            break;
++        case 2:
++            gemm_f32_tile<V, 2>(ta, tb, m, k, alpha, a, lda, b, ldb, beta, c, ldc, bias);
++            break;
++        case 1:
++            gemm_f32_tile<V, 1>(ta, tb, m, k, alpha, a, lda, b, ldb, beta, c, ldc, bias);
++            break;
++    }
++}
++
++} // namespace loongarch64
++} // namespace cpu
++} // namespace impl
++} // namespace dnnl
++
++#endif
+diff --git a/src/cpu/loongarch64/gemm/gemm_f32_lasx.cpp b/src/cpu/loongarch64/gemm/gemm_f32_lasx.cpp
+new file mode 100644
+index 0000000000..19c74f137b
+--- /dev/null
++++ b/src/cpu/loongarch64/gemm/gemm_f32_lasx.cpp
+@@ -0,0 +1,33 @@
++// SPDX-License-Identifier: Apache-2.0
++#include <lasxintrin.h>
++#include "cpu/loongarch64/gemm/gemm_f32_kernel.hpp"
++
++namespace dnnl {
++namespace impl {
++namespace cpu {
++namespace loongarch64 {
++
++namespace {
++struct lasx_f32 {
++    using type = __m256;
++    static constexpr int lanes = 8;
++    static type load(const float *p) { return (type)__lasx_xvld(p, 0); }
++    static void store(float *p, type x) { __lasx_xvst((__m256i)x, p, 0); }
++    static type broadcast(float x) { return type {x, x, x, x, x, x, x, x}; }
++    static type fma(type a, type b, type c) { return __lasx_xvfmadd_s(a, b, c); }
++    static type mul(type a, type b) { return __lasx_xvfmul_s(a, b); }
++    static type add(type a, type b) { return __lasx_xvfadd_s(a, b); }
++};
++}
++
++void gemm_f32_lasx(bool ta, bool tb, dim_t m, dim_t n, dim_t k, float alpha,
++        const float *a, dim_t lda, const float *b, dim_t ldb, float beta,
++        float *c, dim_t ldc, const float *bias) {
++    gemm_f32_kernel<lasx_f32>(ta, tb, m, n, k, alpha, a, lda, b, ldb, beta, c,
++            ldc, bias);
++}
++
++} // namespace loongarch64
++} // namespace cpu
++} // namespace impl
++} // namespace dnnl
+diff --git a/src/cpu/loongarch64/gemm/gemm_f32_lsx.cpp b/src/cpu/loongarch64/gemm/gemm_f32_lsx.cpp
+new file mode 100644
+index 0000000000..3152a7ab3b
+--- /dev/null
++++ b/src/cpu/loongarch64/gemm/gemm_f32_lsx.cpp
+@@ -0,0 +1,33 @@
++// SPDX-License-Identifier: Apache-2.0
++#include <lsxintrin.h>
++#include "cpu/loongarch64/gemm/gemm_f32_kernel.hpp"
++
++namespace dnnl {
++namespace impl {
++namespace cpu {
++namespace loongarch64 {
++
++namespace {
++struct lsx_f32 {
++    using type = __m128;
++    static constexpr int lanes = 4;
++    static type load(const float *p) { return (type)__lsx_vld(p, 0); }
++    static void store(float *p, type x) { __lsx_vst((__m128i)x, p, 0); }
++    static type broadcast(float x) { return type {x, x, x, x}; }
++    static type fma(type a, type b, type c) { return __lsx_vfmadd_s(a, b, c); }
++    static type mul(type a, type b) { return __lsx_vfmul_s(a, b); }
++    static type add(type a, type b) { return __lsx_vfadd_s(a, b); }
++};
++}
++
++void gemm_f32_lsx(bool ta, bool tb, dim_t m, dim_t n, dim_t k, float alpha,
++        const float *a, dim_t lda, const float *b, dim_t ldb, float beta,
++        float *c, dim_t ldc, const float *bias) {
++    gemm_f32_kernel<lsx_f32>(ta, tb, m, n, k, alpha, a, lda, b, ldb, beta, c,
++            ldc, bias);
++}
++
++} // namespace loongarch64
++} // namespace cpu
++} // namespace impl
++} // namespace dnnl
+diff --git a/src/cpu/loongarch64/gemm/gemm_x8s32.cpp b/src/cpu/loongarch64/gemm/gemm_x8s32.cpp
+new file mode 100644
+index 0000000000..276d88240d
+--- /dev/null
++++ b/src/cpu/loongarch64/gemm/gemm_x8s32.cpp
+@@ -0,0 +1,65 @@
++// SPDX-License-Identifier: Apache-2.0
++#include <limits>
++#include "common/dnnl_thread.hpp"
++#include "common/utils.hpp"
++#include "cpu/loongarch64/cpu_isa_traits.hpp"
++#include "cpu/loongarch64/gemm/gemm_x8s32.hpp"
++
++namespace dnnl {
++namespace impl {
++namespace cpu {
++namespace loongarch64 {
++
++status_t gemm_x8s32(const char *transa, const char *transb, const char *offsetc,
++        const dim_t *M, const dim_t *N, const dim_t *K, const float *alpha,
++        const int8_t *A, const dim_t *lda, int32_t ao, const void *B,
++        const dim_t *ldb, int32_t bo, bool b_unsigned, const float *beta,
++        int32_t *C, const dim_t *ldc, const int32_t *co) {
++    if (!utils::one_of(*transa, 'n', 'N', 't', 'T')
++            || !utils::one_of(*transb, 'n', 'N', 't', 'T'))
++        return status::unimplemented;
++    if (*M == 0 || *N == 0 || *K == 0) return status::success;
++
++    // Each offset-adjusted byte has magnitude <= 255. Use the reference
++    // double-precision accumulator when a 32-bit SIMD accumulation may overflow.
++    if (*K > std::numeric_limits<int32_t>::max() / (255 * 255))
++        return status::unimplemented;
++
++    gemm_x8s32_kernel_t kernel = nullptr;
++    dim_t rows = 0;
++#if DNNL_LOONGARCH64_LASX
++    if (mayiuse(lasx)) {
++        kernel = gemm_x8s32_lasx;
++        rows = 8;
++    }
++#endif
++#if DNNL_LOONGARCH64_LSX
++    if (!kernel && mayiuse(lsx)) {
++        kernel = gemm_x8s32_lsx;
++        rows = 4;
++    }
++#endif
++    if (!kernel) return status::unimplemented;
++
++    const bool ta = utils::one_of(*transa, 'T', 't');
++    const bool tb = utils::one_of(*transb, 'T', 't');
++    const char oc = utils::one_of(*offsetc, 'C', 'c') ? 'C'
++            : utils::one_of(*offsetc, 'R', 'r') ? 'R' : 'F';
++    constexpr dim_t cols = 4;
++    parallel_nd(utils::div_up(*M, rows), utils::div_up(*N, cols),
++            [&](dim_t mi, dim_t ni) {
++                const dim_t m = mi * rows, n = ni * cols;
++                kernel(ta, tb, b_unsigned, nstl::min(rows, *M - m),
++                        nstl::min(cols, *N - n), *K, *alpha,
++                        A + (ta ? m * *lda : m), *lda, ao,
++                        static_cast<const uint8_t *>(B) + (tb ? n : n * *ldb),
++                        *ldb, bo, *beta, C + m + n * *ldc, *ldc, oc,
++                        co + (oc == 'C' ? m : oc == 'R' ? n : 0));
++            });
++    return status::success;
++}
++
++} // namespace loongarch64
++} // namespace cpu
++} // namespace impl
++} // namespace dnnl
+diff --git a/src/cpu/loongarch64/gemm/gemm_x8s32.hpp b/src/cpu/loongarch64/gemm/gemm_x8s32.hpp
+new file mode 100644
+index 0000000000..fa47ce5b20
+--- /dev/null
++++ b/src/cpu/loongarch64/gemm/gemm_x8s32.hpp
+@@ -0,0 +1,34 @@
++// SPDX-License-Identifier: Apache-2.0
++#ifndef CPU_LOONGARCH64_GEMM_X8S32_HPP
++#define CPU_LOONGARCH64_GEMM_X8S32_HPP
++
++#include "common/c_types_map.hpp"
++
++namespace dnnl {
++namespace impl {
++namespace cpu {
++namespace loongarch64 {
++
++status_t gemm_x8s32(const char *transa, const char *transb, const char *offsetc,
++        const dim_t *M, const dim_t *N, const dim_t *K, const float *alpha,
++        const int8_t *A, const dim_t *lda, int32_t ao, const void *B,
++        const dim_t *ldb, int32_t bo, bool b_unsigned, const float *beta,
++        int32_t *C, const dim_t *ldc, const int32_t *co);
++
++using gemm_x8s32_kernel_t = void (*)(bool, bool, bool, dim_t, dim_t, dim_t,
++        float, const int8_t *, dim_t, int32_t, const void *, dim_t, int32_t,
++        float, int32_t *, dim_t, char, const int32_t *);
++
++void gemm_x8s32_lsx(bool, bool, bool, dim_t, dim_t, dim_t, float,
++        const int8_t *, dim_t, int32_t, const void *, dim_t, int32_t, float,
++        int32_t *, dim_t, char, const int32_t *);
++void gemm_x8s32_lasx(bool, bool, bool, dim_t, dim_t, dim_t, float,
++        const int8_t *, dim_t, int32_t, const void *, dim_t, int32_t, float,
++        int32_t *, dim_t, char, const int32_t *);
++
++} // namespace loongarch64
++} // namespace cpu
++} // namespace impl
++} // namespace dnnl
++
++#endif
+diff --git a/src/cpu/loongarch64/gemm/gemm_x8s32_kernel.hpp b/src/cpu/loongarch64/gemm/gemm_x8s32_kernel.hpp
+new file mode 100644
+index 0000000000..1517c692b5
+--- /dev/null
++++ b/src/cpu/loongarch64/gemm/gemm_x8s32_kernel.hpp
+@@ -0,0 +1,64 @@
++// SPDX-License-Identifier: Apache-2.0
++#ifndef CPU_LOONGARCH64_GEMM_X8S32_KERNEL_HPP
++#define CPU_LOONGARCH64_GEMM_X8S32_KERNEL_HPP
++
++#include "cpu/loongarch64/gemm/gemm_x8s32.hpp"
++#include "cpu/simple_q10n.hpp"
++
++namespace dnnl {
++namespace impl {
++namespace cpu {
++namespace loongarch64 {
++
++template <typename V, int NC, typename B>
++void gemm_x8s32_tile(bool ta, bool tb, dim_t m, dim_t k, float alpha,
++        const int8_t *a, dim_t lda, int32_t ao, const B *b, dim_t ldb,
++        int32_t bo, float beta, int32_t *c, dim_t ldc, char oc,
++        const int32_t *co) {
++    using vec = typename V::type;
++    vec acc[NC];
++    for (int j = 0; j < NC; ++j)
++        acc[j] = V::broadcast(0);
++    if (alpha != 0.0f) {
++        for (dim_t p = 0; p < k; ++p) {
++            int32_t tmp[V::lanes] = {};
++            for (dim_t i = 0; i < m; ++i)
++                tmp[i] = int32_t(ta ? a[p + i * lda] : a[i + p * lda]) - ao;
++            vec av = V::load(tmp);
++            for (int j = 0; j < NC; ++j) {
++                const int32_t bv = int32_t(tb ? b[j + p * ldb] : b[p + j * ldb]) - bo;
++                acc[j] = V::madd(acc[j], av, V::broadcast(bv));
++            }
++        }
++    }
++    for (int j = 0; j < NC; ++j) {
++        int32_t out[V::lanes];
++        V::store(out, acc[j]);
++        for (dim_t i = 0; i < m; ++i) {
++            const double val = (beta == 0.0f ? 0.0 : double(beta) * c[i + j * ldc])
++                    + double(alpha) * out[i] + co[oc == 'C' ? i : oc == 'R' ? j : 0];
++            c[i + j * ldc] = q10n::out_round<int32_t>(
++                    static_cast<float>(q10n::saturate<int32_t>(val)));
++        }
++    }
++}
++
++template <typename V, typename B>
++void gemm_x8s32_kernel(bool ta, bool tb, dim_t m, dim_t n, dim_t k,
++        float alpha, const int8_t *a, dim_t lda, int32_t ao, const B *b,
++        dim_t ldb, int32_t bo, float beta, int32_t *c, dim_t ldc, char oc,
++        const int32_t *co) {
++    switch (n) {
++        case 4: gemm_x8s32_tile<V, 4>(ta, tb, m, k, alpha, a, lda, ao, b, ldb, bo, beta, c, ldc, oc, co); break;
++        case 3: gemm_x8s32_tile<V, 3>(ta, tb, m, k, alpha, a, lda, ao, b, ldb, bo, beta, c, ldc, oc, co); break;
++        case 2: gemm_x8s32_tile<V, 2>(ta, tb, m, k, alpha, a, lda, ao, b, ldb, bo, beta, c, ldc, oc, co); break;
++        case 1: gemm_x8s32_tile<V, 1>(ta, tb, m, k, alpha, a, lda, ao, b, ldb, bo, beta, c, ldc, oc, co); break;
++    }
++}
++
++} // namespace loongarch64
++} // namespace cpu
++} // namespace impl
++} // namespace dnnl
++
++#endif
+diff --git a/src/cpu/loongarch64/gemm/gemm_x8s32_lasx.cpp b/src/cpu/loongarch64/gemm/gemm_x8s32_lasx.cpp
+new file mode 100644
+index 0000000000..6b1125eece
+--- /dev/null
++++ b/src/cpu/loongarch64/gemm/gemm_x8s32_lasx.cpp
+@@ -0,0 +1,36 @@
++// SPDX-License-Identifier: Apache-2.0
++#include <lasxintrin.h>
++#include "cpu/loongarch64/gemm/gemm_x8s32_kernel.hpp"
++
++namespace dnnl {
++namespace impl {
++namespace cpu {
++namespace loongarch64 {
++
++namespace {
++struct lasx_s32 {
++    using type = __m256i;
++    static constexpr int lanes = 8;
++    static type load(const int32_t *p) { return __lasx_xvld(p, 0); }
++    static void store(int32_t *p, type x) { __lasx_xvst(x, p, 0); }
++    static type broadcast(int32_t x) { return __lasx_xvreplgr2vr_w(x); }
++    static type madd(type sum, type a, type b) { return __lasx_xvmadd_w(sum, a, b); }
++};
++}
++
++void gemm_x8s32_lasx(bool ta, bool tb, bool b_unsigned, dim_t m, dim_t n,
++        dim_t k, float alpha, const int8_t *a, dim_t lda, int32_t ao,
++        const void *b, dim_t ldb, int32_t bo, float beta, int32_t *c,
++        dim_t ldc, char oc, const int32_t *co) {
++    if (b_unsigned)
++        gemm_x8s32_kernel<lasx_s32>(ta, tb, m, n, k, alpha, a, lda, ao,
++                static_cast<const uint8_t *>(b), ldb, bo, beta, c, ldc, oc, co);
++    else
++        gemm_x8s32_kernel<lasx_s32>(ta, tb, m, n, k, alpha, a, lda, ao,
++                static_cast<const int8_t *>(b), ldb, bo, beta, c, ldc, oc, co);
++}
++
++} // namespace loongarch64
++} // namespace cpu
++} // namespace impl
++} // namespace dnnl
+diff --git a/src/cpu/loongarch64/gemm/gemm_x8s32_lsx.cpp b/src/cpu/loongarch64/gemm/gemm_x8s32_lsx.cpp
+new file mode 100644
+index 0000000000..f198477e60
+--- /dev/null
++++ b/src/cpu/loongarch64/gemm/gemm_x8s32_lsx.cpp
+@@ -0,0 +1,36 @@
++// SPDX-License-Identifier: Apache-2.0
++#include <lsxintrin.h>
++#include "cpu/loongarch64/gemm/gemm_x8s32_kernel.hpp"
++
++namespace dnnl {
++namespace impl {
++namespace cpu {
++namespace loongarch64 {
++
++namespace {
++struct lsx_s32 {
++    using type = __m128i;
++    static constexpr int lanes = 4;
++    static type load(const int32_t *p) { return __lsx_vld(p, 0); }
++    static void store(int32_t *p, type x) { __lsx_vst(x, p, 0); }
++    static type broadcast(int32_t x) { return __lsx_vreplgr2vr_w(x); }
++    static type madd(type sum, type a, type b) { return __lsx_vmadd_w(sum, a, b); }
++};
++}
++
++void gemm_x8s32_lsx(bool ta, bool tb, bool b_unsigned, dim_t m, dim_t n,
++        dim_t k, float alpha, const int8_t *a, dim_t lda, int32_t ao,
++        const void *b, dim_t ldb, int32_t bo, float beta, int32_t *c,
++        dim_t ldc, char oc, const int32_t *co) {
++    if (b_unsigned)
++        gemm_x8s32_kernel<lsx_s32>(ta, tb, m, n, k, alpha, a, lda, ao,
++                static_cast<const uint8_t *>(b), ldb, bo, beta, c, ldc, oc, co);
++    else
++        gemm_x8s32_kernel<lsx_s32>(ta, tb, m, n, k, alpha, a, lda, ao,
++                static_cast<const int8_t *>(b), ldb, bo, beta, c, ldc, oc, co);
++}
++
++} // namespace loongarch64
++} // namespace cpu
++} // namespace impl
++} // namespace dnnl
+diff --git a/src/cpu/loongarch64/simd_binary.hpp b/src/cpu/loongarch64/simd_binary.hpp
+new file mode 100644
+index 0000000000..f9a57ad4f8
+--- /dev/null
++++ b/src/cpu/loongarch64/simd_binary.hpp
+@@ -0,0 +1,32 @@
++// SPDX-License-Identifier: Apache-2.0
++#ifndef CPU_LOONGARCH64_SIMD_BINARY_HPP
++#define CPU_LOONGARCH64_SIMD_BINARY_HPP
++
++#include "common/primitive.hpp"
++#include "cpu/cpu_binary_pd.hpp"
++#include "cpu/loongarch64/cpu_isa_traits.hpp"
++
++namespace dnnl {
++namespace impl {
++namespace cpu {
++namespace loongarch64 {
++
++template <cpu_isa_t isa>
++struct simd_binary_t : public primitive_t {
++    struct pd_t : public cpu_binary_pd_t {
++        using cpu_binary_pd_t::cpu_binary_pd_t;
++        DECLARE_COMMON_PD_T(isa == lasx ? "simd:lasx" : "simd:lsx",
++                simd_binary_t);
++        status_t init(const engine_t *engine);
++    };
++    simd_binary_t(const pd_t *apd) : primitive_t(apd) {}
++    status_t execute(const exec_ctx_t &ctx) const override;
++private:
++    const pd_t *pd() const { return (const pd_t *)primitive_t::pd().get(); }
++};
++
++} // namespace loongarch64
++} // namespace cpu
++} // namespace impl
++} // namespace dnnl
++#endif
+diff --git a/src/cpu/loongarch64/simd_eltwise.hpp b/src/cpu/loongarch64/simd_eltwise.hpp
+new file mode 100644
+index 0000000000..0cf44d4b2f
+--- /dev/null
++++ b/src/cpu/loongarch64/simd_eltwise.hpp
+@@ -0,0 +1,32 @@
++// SPDX-License-Identifier: Apache-2.0
++#ifndef CPU_LOONGARCH64_SIMD_ELTWISE_HPP
++#define CPU_LOONGARCH64_SIMD_ELTWISE_HPP
++
++#include "common/primitive.hpp"
++#include "cpu/cpu_eltwise_pd.hpp"
++#include "cpu/loongarch64/cpu_isa_traits.hpp"
++
++namespace dnnl {
++namespace impl {
++namespace cpu {
++namespace loongarch64 {
++
++template <cpu_isa_t isa>
++struct simd_eltwise_fwd_t : public primitive_t {
++    struct pd_t : public cpu_eltwise_fwd_pd_t {
++        using cpu_eltwise_fwd_pd_t::cpu_eltwise_fwd_pd_t;
++        DECLARE_COMMON_PD_T(isa == lasx ? "simd:lasx" : "simd:lsx",
++                simd_eltwise_fwd_t);
++        status_t init(const engine_t *engine);
++    };
++    simd_eltwise_fwd_t(const pd_t *apd) : primitive_t(apd) {}
++    status_t execute(const exec_ctx_t &ctx) const override;
++private:
++    const pd_t *pd() const { return (const pd_t *)primitive_t::pd().get(); }
++};
++
++} // namespace loongarch64
++} // namespace cpu
++} // namespace impl
++} // namespace dnnl
++#endif
+diff --git a/src/cpu/loongarch64/simd_kernel_impl.hpp b/src/cpu/loongarch64/simd_kernel_impl.hpp
+new file mode 100644
+index 0000000000..99737d36db
+--- /dev/null
++++ b/src/cpu/loongarch64/simd_kernel_impl.hpp
+@@ -0,0 +1,61 @@
++// SPDX-License-Identifier: Apache-2.0
++#ifndef CPU_LOONGARCH64_SIMD_KERNEL_IMPL_HPP
++#define CPU_LOONGARCH64_SIMD_KERNEL_IMPL_HPP
++
++#include "cpu/primitive_attr_postops.hpp"
++
++namespace dnnl {
++namespace impl {
++namespace cpu {
++namespace loongarch64 {
++
++template <typename V>
++void eltwise_impl(alg_kind_t alg, dim_t n, const float *src, float *dst,
++        float alpha, float beta) {
++    using vec = typename V::type;
++    const vec va = V::broadcast(alpha), vb = V::broadcast(beta);
++    const vec zero = V::broadcast(0.0f);
++    dim_t i = 0;
++    for (; i + V::lanes <= n; i += V::lanes) {
++        vec x = V::load(src + i), y;
++        switch (alg) {
++            case alg_kind::eltwise_relu:
++                y = V::select(V::mul(x, va), x, V::lt(zero, x)); break;
++            case alg_kind::eltwise_square: y = V::mul(x, x); break;
++            case alg_kind::eltwise_abs:
++                y = V::select(V::neg(x), x, V::lt(zero, x)); break;
++            case alg_kind::eltwise_sqrt: y = V::sqrt(x); break;
++            case alg_kind::eltwise_linear: y = V::add(V::mul(x, va), vb); break;
++            case alg_kind::eltwise_clip:
++                y = V::select(va, x, V::lt(va, x));
++                y = V::select(y, vb, V::lt(vb, y)); break;
++            default: assert(!"unsupported LoongArch eltwise algorithm"); return;
++        }
++        V::store(dst + i, y);
++    }
++    for (; i < n; ++i) dst[i] = compute_eltwise_scalar_fwd(alg, src[i], alpha, beta);
++}
++
++template <typename V>
++void binary_impl(alg_kind_t alg, dim_t n, const float *a, const float *b,
++        float *dst) {
++    dim_t i = 0;
++    for (; i + V::lanes <= n; i += V::lanes) {
++        auto x = V::load(a + i), y = V::load(b + i), z = x;
++        switch (alg) {
++            case alg_kind::binary_add: z = V::add(x, y); break;
++            case alg_kind::binary_sub: z = V::sub(x, y); break;
++            case alg_kind::binary_mul: z = V::mul(x, y); break;
++            case alg_kind::binary_div: z = V::div(x, y); break;
++            default: assert(!"unsupported LoongArch binary algorithm"); return;
++        }
++        V::store(dst + i, z);
++    }
++    for (; i < n; ++i) dst[i] = compute_binary_scalar(alg, a[i], b[i], false);
++}
++
++} // namespace loongarch64
++} // namespace cpu
++} // namespace impl
++} // namespace dnnl
++#endif
+diff --git a/src/cpu/loongarch64/simd_kernels.hpp b/src/cpu/loongarch64/simd_kernels.hpp
+new file mode 100644
+index 0000000000..7bdcec30e4
+--- /dev/null
++++ b/src/cpu/loongarch64/simd_kernels.hpp
+@@ -0,0 +1,24 @@
++// SPDX-License-Identifier: Apache-2.0
++#ifndef CPU_LOONGARCH64_SIMD_KERNELS_HPP
++#define CPU_LOONGARCH64_SIMD_KERNELS_HPP
++#include "common/c_types_map.hpp"
++namespace dnnl {
++namespace impl {
++namespace cpu {
++namespace loongarch64 {
++
++using eltwise_kernel_t = void (*)(alg_kind_t, dim_t, const float *, float *,
++        float, float);
++using binary_kernel_t = void (*)(alg_kind_t, dim_t, const float *,
++        const float *, float *);
++
++void eltwise_lsx(alg_kind_t, dim_t, const float *, float *, float, float);
++void eltwise_lasx(alg_kind_t, dim_t, const float *, float *, float, float);
++void binary_lsx(alg_kind_t, dim_t, const float *, const float *, float *);
++void binary_lasx(alg_kind_t, dim_t, const float *, const float *, float *);
++
++} // namespace loongarch64
++} // namespace cpu
++} // namespace impl
++} // namespace dnnl
++#endif
+diff --git a/src/cpu/loongarch64/simd_lasx.cpp b/src/cpu/loongarch64/simd_lasx.cpp
+new file mode 100644
+index 0000000000..b76e11932b
+--- /dev/null
++++ b/src/cpu/loongarch64/simd_lasx.cpp
+@@ -0,0 +1,42 @@
++// SPDX-License-Identifier: Apache-2.0
++#include <lasxintrin.h>
++#include "cpu/loongarch64/simd_kernels.hpp"
++#include "cpu/loongarch64/simd_kernel_impl.hpp"
++
++namespace dnnl {
++namespace impl {
++namespace cpu {
++namespace loongarch64 {
++namespace {
++
++struct simd_f32 {
++    using type = __m256;
++    using mask = __m256i;
++    static constexpr int lanes = 8;
++    static type load(const float *p) { return (type)__lasx_xvld(p, 0); }
++    static void store(float *p, type x) { __lasx_xvst((mask)x, p, 0); }
++    static type broadcast(float x) { return type {x, x, x, x, x, x, x, x}; }
++    static type add(type a, type b) { return __lasx_xvfadd_s(a, b); }
++    static type sub(type a, type b) { return __lasx_xvfsub_s(a, b); }
++    static type mul(type a, type b) { return __lasx_xvfmul_s(a, b); }
++    static type div(type a, type b) { return __lasx_xvfdiv_s(a, b); }
++    static type sqrt(type a) { return __lasx_xvfsqrt_s(a); }
++    static type neg(type a) { return (type)__lasx_xvxor_v((mask)a, __lasx_xvreplgr2vr_w(0x80000000u)); }
++    static mask lt(type a, type b) { return __lasx_xvfcmp_clt_s(a, b); }
++    static type select(type a, type b, mask m) { return (type)__lasx_xvbitsel_v((mask)a, (mask)b, m); }
++};
++
++} // namespace
++void eltwise_lasx(alg_kind_t alg, dim_t n, const float *src, float *dst,
++        float alpha, float beta) {
++    eltwise_impl<simd_f32>(alg, n, src, dst, alpha, beta);
++}
++void binary_lasx(alg_kind_t alg, dim_t n, const float *a, const float *b,
++        float *dst) {
++    binary_impl<simd_f32>(alg, n, a, b, dst);
++}
++
++} // namespace loongarch64
++} // namespace cpu
++} // namespace impl
++} // namespace dnnl
+diff --git a/src/cpu/loongarch64/simd_lsx.cpp b/src/cpu/loongarch64/simd_lsx.cpp
+new file mode 100644
+index 0000000000..589d07226e
+--- /dev/null
++++ b/src/cpu/loongarch64/simd_lsx.cpp
+@@ -0,0 +1,42 @@
++// SPDX-License-Identifier: Apache-2.0
++#include <lsxintrin.h>
++#include "cpu/loongarch64/simd_kernels.hpp"
++#include "cpu/loongarch64/simd_kernel_impl.hpp"
++
++namespace dnnl {
++namespace impl {
++namespace cpu {
++namespace loongarch64 {
++namespace {
++
++struct simd_f32 {
++    using type = __m128;
++    using mask = __m128i;
++    static constexpr int lanes = 4;
++    static type load(const float *p) { return (type)__lsx_vld(p, 0); }
++    static void store(float *p, type x) { __lsx_vst((mask)x, p, 0); }
++    static type broadcast(float x) { return type {x, x, x, x}; }
++    static type add(type a, type b) { return __lsx_vfadd_s(a, b); }
++    static type sub(type a, type b) { return __lsx_vfsub_s(a, b); }
++    static type mul(type a, type b) { return __lsx_vfmul_s(a, b); }
++    static type div(type a, type b) { return __lsx_vfdiv_s(a, b); }
++    static type sqrt(type a) { return __lsx_vfsqrt_s(a); }
++    static type neg(type a) { return (type)__lsx_vxor_v((mask)a, __lsx_vreplgr2vr_w(0x80000000u)); }
++    static mask lt(type a, type b) { return __lsx_vfcmp_clt_s(a, b); }
++    static type select(type a, type b, mask m) { return (type)__lsx_vbitsel_v((mask)a, (mask)b, m); }
++};
++
++} // namespace
++void eltwise_lsx(alg_kind_t alg, dim_t n, const float *src, float *dst,
++        float alpha, float beta) {
++    eltwise_impl<simd_f32>(alg, n, src, dst, alpha, beta);
++}
++void binary_lsx(alg_kind_t alg, dim_t n, const float *a, const float *b,
++        float *dst) {
++    binary_impl<simd_f32>(alg, n, a, b, dst);
++}
++
++} // namespace loongarch64
++} // namespace cpu
++} // namespace impl
++} // namespace dnnl
+diff --git a/src/cpu/loongarch64/simd_primitives.cpp b/src/cpu/loongarch64/simd_primitives.cpp
+new file mode 100644
+index 0000000000..410f35dbe0
+--- /dev/null
++++ b/src/cpu/loongarch64/simd_primitives.cpp
+@@ -0,0 +1,119 @@
++// SPDX-License-Identifier: Apache-2.0
++#include "common/dnnl_thread.hpp"
++#include "common/memory_desc_wrapper.hpp"
++#include "common/utils.hpp"
++#include "cpu/loongarch64/simd_binary.hpp"
++#include "cpu/loongarch64/simd_eltwise.hpp"
++#include "cpu/loongarch64/simd_kernels.hpp"
++
++namespace dnnl {
++namespace impl {
++namespace cpu {
++namespace loongarch64 {
++namespace {
++
++eltwise_kernel_t eltwise_kernel(cpu_isa_t isa) {
++#if DNNL_LOONGARCH64_LASX
++    if (isa == lasx) return eltwise_lasx;
++#endif
++#if DNNL_LOONGARCH64_LSX
++    if (isa == lsx) return eltwise_lsx;
++#endif
++    return nullptr;
++}
++
++binary_kernel_t binary_kernel(cpu_isa_t isa) {
++#if DNNL_LOONGARCH64_LASX
++    if (isa == lasx) return binary_lasx;
++#endif
++#if DNNL_LOONGARCH64_LSX
++    if (isa == lsx) return binary_lsx;
++#endif
++    return nullptr;
++}
++
++constexpr dim_t block = 4096;
++
++} // namespace
++
++template <cpu_isa_t isa>
++status_t simd_eltwise_fwd_t<isa>::pd_t::init(const engine_t *engine) {
++    UNUSED(engine);
++    VDISPATCH_ELTWISE(mayiuse(isa) && eltwise_kernel(isa), VERBOSE_UNSUPPORTED_ISA);
++    VDISPATCH_ELTWISE(is_fwd(), VERBOSE_BAD_PROPKIND);
++    VDISPATCH_ELTWISE(utils::everyone_is(data_type::f32, src_md()->data_type,
++                             dst_md()->data_type), VERBOSE_UNSUPPORTED_DT);
++    VDISPATCH_ELTWISE(!has_zero_dim_memory(), VERBOSE_EMPTY_TENSOR, "data");
++    VDISPATCH_ELTWISE(attr()->has_default_values(), VERBOSE_UNSUPPORTED_ATTR);
++    VDISPATCH_ELTWISE(utils::one_of(desc()->alg_kind,
++                             alg_kind::eltwise_relu, alg_kind::eltwise_square,
++                             alg_kind::eltwise_abs, alg_kind::eltwise_sqrt,
++                             alg_kind::eltwise_linear, alg_kind::eltwise_clip),
++            VERBOSE_BAD_ALGORITHM);
++    VDISPATCH_ELTWISE(set_default_formats_common(), VERBOSE_UNSUPPORTED_TAG);
++    const memory_desc_wrapper src_d(src_md()), dst_d(dst_md());
++    VDISPATCH_ELTWISE(src_d.is_dense() && src_d == dst_d,
++            VERBOSE_UNSUPPORTED_TAG);
++    return status::success;
++}
++
++template <cpu_isa_t isa>
++status_t simd_eltwise_fwd_t<isa>::execute(const exec_ctx_t &ctx) const {
++    const memory_desc_wrapper data_d(pd()->src_md());
++    const auto *src = CTX_IN_MEM(const float *, DNNL_ARG_SRC) + data_d.offset0();
++    auto *dst = CTX_OUT_MEM(float *, DNNL_ARG_DST) + data_d.offset0();
++    const dim_t n = data_d.nelems();
++    const auto kernel = eltwise_kernel(isa);
++    const auto *d = pd()->desc();
++    parallel_nd(utils::div_up(n, block), [&](dim_t b) {
++        const dim_t i = b * block;
++        kernel(d->alg_kind, nstl::min(block, n - i), src + i, dst + i,
++                d->alpha, d->beta);
++    });
++    return status::success;
++}
++
++template <cpu_isa_t isa>
++status_t simd_binary_t<isa>::pd_t::init(const engine_t *engine) {
++    UNUSED(engine);
++    VDISPATCH_BINARY(mayiuse(isa) && binary_kernel(isa), VERBOSE_UNSUPPORTED_ISA);
++    VDISPATCH_BINARY(!has_zero_dim_memory(), VERBOSE_EMPTY_TENSOR, "data");
++    VDISPATCH_BINARY(utils::everyone_is(data_type::f32, src_md(0)->data_type,
++                             src_md(1)->data_type, dst_md()->data_type),
++            VERBOSE_UNSUPPORTED_DT);
++    VDISPATCH_BINARY(attr()->has_default_values(), VERBOSE_UNSUPPORTED_ATTR);
++    VDISPATCH_BINARY(utils::one_of(desc()->alg_kind, alg_kind::binary_add,
++                             alg_kind::binary_sub, alg_kind::binary_mul,
++                             alg_kind::binary_div), VERBOSE_BAD_ALGORITHM);
++    VDISPATCH_BINARY(set_default_params() == status::success,
++            VERBOSE_UNSUPPORTED_TAG);
++    const memory_desc_wrapper a(src_md(0)), b(src_md(1)), out(dst_md());
++    VDISPATCH_BINARY(a.is_dense() && a == b && a == out, VERBOSE_UNSUPPORTED_TAG);
++    return status::success;
++}
++
++template <cpu_isa_t isa>
++status_t simd_binary_t<isa>::execute(const exec_ctx_t &ctx) const {
++    const memory_desc_wrapper data_d(pd()->src_md(0));
++    const auto *a = CTX_IN_MEM(const float *, DNNL_ARG_SRC_0) + data_d.offset0();
++    const auto *b = CTX_IN_MEM(const float *, DNNL_ARG_SRC_1) + data_d.offset0();
++    auto *dst = CTX_OUT_MEM(float *, DNNL_ARG_DST) + data_d.offset0();
++    const dim_t n = data_d.nelems();
++    const auto kernel = binary_kernel(isa);
++    const auto alg = pd()->desc()->alg_kind;
++    parallel_nd(utils::div_up(n, block), [&](dim_t base) {
++        const dim_t i = base * block;
++        kernel(alg, nstl::min(block, n - i), a + i, b + i, dst + i);
++    });
++    return status::success;
++}
++
++template struct simd_eltwise_fwd_t<lsx>;
++template struct simd_eltwise_fwd_t<lasx>;
++template struct simd_binary_t<lsx>;
++template struct simd_binary_t<lasx>;
++
++} // namespace loongarch64
++} // namespace cpu
++} // namespace impl
++} // namespace dnnl
+diff --git a/src/cpu/platform.cpp b/src/cpu/platform.cpp
+index be552a46ae..8e6e821470 100644
+--- a/src/cpu/platform.cpp
++++ b/src/cpu/platform.cpp
+@@ -39,6 +39,8 @@
+ #include "cpu/aarch64/cpu_isa_traits.hpp"
+ #elif DNNL_RV64
+ #include "cpu/rv64/cpu_isa_traits.hpp"
++#elif DNNL_LOONGARCH64
++#include "cpu/loongarch64/cpu_isa_traits.hpp"
+ #endif
+ 
+ // For DNNL_X64 build we compute the timestamp using rdtsc. Use std::chrono for
+@@ -57,6 +59,8 @@ const char *get_isa_info() {
+     return x64::get_isa_info();
+ #elif DNNL_AARCH64
+     return aarch64::get_isa_info();
++#elif DNNL_LOONGARCH64
++    return loongarch64::get_isa_info();
+ #else
+     return "Generic";
+ #endif
+@@ -153,6 +157,8 @@ bool has_data_type_support(data_type_t data_type) {
+ bool has_optimized_gemm() {
+ #if DNNL_X64
+     return x64::mayiuse(x64::avx2);
++#elif DNNL_LOONGARCH64
++    return loongarch64::has_optimized_gemm();
+ #else
+     return true;
+ #endif
+@@ -315,6 +321,8 @@ unsigned get_num_cores() {
+     return x64::cpu().getNumCores(Xbyak::util::CoreLevel);
+ #elif DNNL_AARCH64
+     return aarch64::cpu().getNumCores(Xbyak_aarch64::util::CoreLevel);
++#elif DNNL_LOONGARCH64
++    return std::thread::hardware_concurrency();
+ #else
+     return 1;
+ #endif
+@@ -372,6 +380,9 @@ int get_vector_register_size() {
+     if (mayiuse(asimd)) return cpu_isa_traits<asimd>::vlen;
+     if (mayiuse(sve_512)) return cpu_isa_traits<sve_512>::vlen;
+     if (mayiuse(sve_256)) return cpu_isa_traits<sve_256>::vlen;
++#elif DNNL_LOONGARCH64
++    if (loongarch64::mayiuse(loongarch64::lasx)) return 32;
++    if (loongarch64::mayiuse(loongarch64::lsx)) return 16;
+ #endif
+     return 0;
+ }
+diff --git a/src/cpu/platform.hpp b/src/cpu/platform.hpp
+index a30d9b365f..4e4f9891a3 100644
+--- a/src/cpu/platform.hpp
++++ b/src/cpu/platform.hpp
+@@ -31,12 +31,13 @@
+ // - DNNL_PPC64
+ // - DNNL_S390X
+ // - DNNL_RV64
++// - DNNL_LOONGARCH64
+ // - DNNL_ARCH_GENERIC
+ // Target architecture macro is set to 1, others to 0. All macros are defined.
+ 
+ #if defined(DNNL_X64) + defined(DNNL_AARCH64) + defined(DNNL_PPC64) \
+                 + defined(DNNL_S390X) + defined(DNNL_RV64) \
+-                + defined(DNNL_ARCH_GENERIC) \
++                + defined(DNNL_LOONGARCH64) + defined(DNNL_ARCH_GENERIC) \
+         == 0
+ #if defined(__x86_64__) || defined(_M_X64)
+ #define DNNL_X64 1
+@@ -48,6 +49,8 @@
+ #define DNNL_S390X 1
+ #elif defined(__riscv)
+ #define DNNL_RV64 1
++#elif defined(__loongarch64)
++#define DNNL_LOONGARCH64 1
+ #else
+ #define DNNL_ARCH_GENERIC 1
+ #endif
+@@ -55,7 +58,7 @@
+ 
+ #if defined(DNNL_X64) + defined(DNNL_AARCH64) + defined(DNNL_PPC64) \
+                 + defined(DNNL_S390X) + defined(DNNL_RV64) \
+-                + defined(DNNL_ARCH_GENERIC) \
++                + defined(DNNL_LOONGARCH64) + defined(DNNL_ARCH_GENERIC) \
+         != 1
+ #error One and only one architecture should be defined at a time
+ #endif
+@@ -75,6 +78,9 @@
+ #if !defined(DNNL_RV64)
+ #define DNNL_RV64 0
+ #endif
++#if !defined(DNNL_LOONGARCH64)
++#define DNNL_LOONGARCH64 0
++#endif
+ #if !defined(DNNL_ARCH_GENERIC)
+ #define DNNL_ARCH_GENERIC 0
+ #endif
+@@ -86,6 +92,7 @@
+ #define DNNL_S390X_ONLY(...) Z_CONDITIONAL_DO(DNNL_S390X_ONLY, __VA_ARGS__)
+ #define DNNL_AARCH64_ONLY(...) Z_CONDITIONAL_DO(DNNL_AARCH64, __VA_ARGS__)
+ #define DNNL_RV64_ONLY(...) Z_CONDITIONAL_DO(DNNL_RV64, __VA_ARGS__)
++#define DNNL_LOONGARCH64_ONLY(...) Z_CONDITIONAL_DO(DNNL_LOONGARCH64, __VA_ARGS__)
+ 
+ // Negation of the helper macros above
+ #define DNNL_NON_X64_ONLY(...) Z_CONDITIONAL_DO(Z_NOT(DNNL_X64), __VA_ARGS__)

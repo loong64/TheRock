@@ -112,6 +112,14 @@ def read_package_json_file():
     file_path = SCRIPT_DIR / "package.json"
     with file_path.open("r", encoding="utf-8") as file:
         data = json.load(file)
+    # The upstream metadata describes x86_64 packages. Preserve architecture-
+    # independent packages while selecting native LoongArch package metadata.
+    if platform.machine() == "loongarch64":
+        for package in data:
+            if package.get("Architecture") == "amd64":
+                package["Architecture"] = "loong64"
+            if package.get("BuildArch") == "x86_64":
+                package["BuildArch"] = "loongarch64"
     return data
 
 

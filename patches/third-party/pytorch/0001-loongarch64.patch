@@ -1,0 +1,3589 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index e6478b3..20514b2 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -296,6 +296,7 @@ set(CPU_AARCH64 OFF)
+ set(CPU_INTEL OFF)
+ set(CPU_POWER OFF)
+ set(CPU_RISCV OFF)
++set(CPU_LOONGARCH64 OFF)
+ 
+ if(CMAKE_SYSTEM_PROCESSOR MATCHES "(AMD64|x86_64)")
+   set(CPU_INTEL ON)
+@@ -307,6 +308,8 @@ elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(ppc64le)")
+   set(CPU_POWER ON)
+ elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(riscv64)")
+   set(CPU_RISCV ON)
++elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^loongarch64$")
++  set(CPU_LOONGARCH64 ON)
+ endif()
+ 
+ # For non-supported platforms, turn USE_DISTRIBUTED off by default. It is not
+@@ -451,8 +454,8 @@ else()
+   set(USE_MKLDNN_DEFAULT OFF)
+ endif()
+ cmake_dependent_option(
+-  USE_MKLDNN "Use MKLDNN. Only available on x86, x86_64, AArch64, ppc64le and riscv64."
+-  "${USE_MKLDNN_DEFAULT}" "CPU_INTEL OR CPU_AARCH64 OR CPU_POWER OR CPU_RISCV" OFF)
++  USE_MKLDNN "Use MKLDNN. Only available on x86, x86_64, AArch64, ppc64le, riscv64 and loongarch64."
++  "${USE_MKLDNN_DEFAULT}" "CPU_INTEL OR CPU_AARCH64 OR CPU_POWER OR CPU_RISCV OR CPU_LOONGARCH64" OFF)
+ cmake_dependent_option(
+   USE_MKLDNN_ACL "Use Compute Library for the Arm architecture." OFF
+   "USE_MKLDNN AND CPU_AARCH64" OFF)
+@@ -551,9 +554,9 @@ set(LLVM_BOLT_PROFILES_DIR "" CACHE PATH
+   "Directory containing LLVM BOLT profiles; empty uses bundled profiles.")
+ 
+ # Enable third party mimalloc library to improve memory allocation performance
+-# on Windows and AArch64.
++# on Windows, AArch64 and LoongArch64.
+ set(USE_MIMALLOC_DEFAULT OFF)
+-if(WIN32 OR (CPU_AARCH64 AND NOT APPLE))
++if(WIN32 OR ((CPU_AARCH64 OR CPU_LOONGARCH64) AND NOT APPLE))
+   set(USE_MIMALLOC_DEFAULT ON)
+ endif()
+ option(USE_MIMALLOC "Use mimalloc" "${USE_MIMALLOC_DEFAULT}")
+@@ -1018,10 +1021,10 @@ include(ExternalProject)
+ 
+ # ---[ Dependencies ---[ FBGEMM doesn't work on x86 32bit and
+ # CMAKE_SYSTEM_PROCESSOR thinks its 64bit
+-if(USE_FBGEMM AND (NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(AMD64|x86_64|aarch64)$"
++if(USE_FBGEMM AND (NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(AMD64|x86_64|aarch64|loongarch64)$"
+                    OR CMAKE_SIZEOF_VOID_P EQUAL 4))
+   message(WARNING
+-    "64-bit x86 or aarch64 required for FBGEMM. "
++    "64-bit x86, aarch64 or loongarch64 required for FBGEMM. "
+     "Not compiling with FBGEMM. "
+     "Turn this warning off by USE_FBGEMM=OFF.")
+   set(USE_FBGEMM OFF)
+diff --git a/aten/src/ATen/Context.cpp b/aten/src/ATen/Context.cpp
+index e029cf0..6e56523 100644
+--- a/aten/src/ATen/Context.cpp
++++ b/aten/src/ATen/Context.cpp
+@@ -895,7 +895,11 @@ at::QEngine Context::qEngine() const {
+        * If onednn not available, always dispatch to fbgemm.
+        * Make it default qengine for X86 CPU platforms.
+       */
++#if defined(__loongarch__)
++      qengine = at::kFBGEMM;
++#else
+       qengine = at::kX86;
++#endif
+     }
+ #endif
+     return qengine;
+@@ -929,8 +933,10 @@ const std::vector<at::QEngine>& Context::supportedQEngines() {
+ 
+ #ifdef USE_FBGEMM
+     if (fbgemm::fbgemmSupportedCPU()) {
++#if !defined(__loongarch__)
+       engines.push_back(at::kX86);
+-      // The X86 qengine is available if and only if FBGEMM is available
++#endif
++      // FBGEMM is available on supported CPU architectures.
+       engines.push_back(at::kFBGEMM);
+     }
+ #endif
+diff --git a/aten/src/ATen/native/quantized/cpu/qnnpack/CMakeLists.txt b/aten/src/ATen/native/quantized/cpu/qnnpack/CMakeLists.txt
+index cd46687..7db611c 100644
+--- a/aten/src/ATen/native/quantized/cpu/qnnpack/CMakeLists.txt
++++ b/aten/src/ATen/native/quantized/cpu/qnnpack/CMakeLists.txt
+@@ -56,7 +56,7 @@ if(NOT CMAKE_SYSTEM_PROCESSOR)
+   else()
+     message(FATAL_ERROR "CMAKE_SYSTEM_PROCESSOR is not defined")
+   endif()
+-elseif(NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(i[3-6]86|x86_64|armv[5-8].*|aarch64|arm64)$")
++elseif(NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(i[3-6]86|x86_64|armv[5-8].*|aarch64|arm64|loongarch64)$")
+   message(FATAL_ERROR "Unrecognized CMAKE_SYSTEM_PROCESSOR = ${CMAKE_SYSTEM_PROCESSOR}")
+ endif()
+ 
+@@ -272,6 +272,53 @@ set(PYTORCH_QNNPACK_X86_SSE2_UKERNELS
+   src/x8zip/xm-sse2.c)
+ 
+ set(PYTORCH_QNNPACK_UKERNELS ${PYTORCH_QNNPACK_SCALAR_UKERNELS} ${PYTORCH_QNNPACK_PSIMD_UKERNELS})
++if(PYTORCH_QNNPACK_TARGET_PROCESSOR STREQUAL "loongarch64")
++  set(PYTORCH_QNNPACK_LOONGARCH_LSX_UKERNELS
++    src/q8avgpool/lsx.c
++    src/q8gavgpool/lsx.c
++    src/q8conv/lsx.c
++    src/q8dwconv/lsx.c
++    src/q8gemm/lsx.c
++    src/q8gemm_sparse/lsx.c
++    src/q8vadd/lsx.c
++    src/u8clamp/lsx.c
++    src/u8maxpool/lsx.c
++    src/u8rmax/lsx.c
++    src/x8zip/lsx.c)
++  set(PYTORCH_QNNPACK_LOONGARCH_LASX_UKERNELS
++    src/q8avgpool/lasx.c
++    src/q8gavgpool/lasx.c
++    src/q8conv/lasx.c
++    src/q8dwconv/lasx.c
++    src/q8gemm/lasx.c
++    src/q8gemm_sparse/lasx.c
++    src/q8vadd/lasx.c
++    src/u8clamp/lasx.c
++    src/u8maxpool/lasx.c
++    src/u8rmax/lasx.c
++    src/x8zip/lasx.c)
++  include(CheckCCompilerFlag)
++  option(PYTORCH_QNNPACK_ENABLE_LSX "Build QNNPACK LSX kernels" ON)
++  option(PYTORCH_QNNPACK_ENABLE_LASX "Build QNNPACK LASX kernels" ON)
++  check_c_compiler_flag("-mlsx" PYTORCH_QNNPACK_COMPILER_LSX)
++  check_c_compiler_flag("-mlasx" PYTORCH_QNNPACK_COMPILER_LASX)
++  if(PYTORCH_QNNPACK_ENABLE_LSX AND PYTORCH_QNNPACK_COMPILER_LSX)
++    list(APPEND PYTORCH_QNNPACK_UKERNELS ${PYTORCH_QNNPACK_LOONGARCH_LSX_UKERNELS})
++    set_source_files_properties(${PYTORCH_QNNPACK_LOONGARCH_LSX_UKERNELS} PROPERTIES COMPILE_OPTIONS "-mlsx;-mno-lasx")
++    add_compile_definitions(PYTORCH_QNNPACK_LOONGARCH_SX=1)
++  endif()
++  if(PYTORCH_QNNPACK_ENABLE_LASX AND PYTORCH_QNNPACK_COMPILER_LASX)
++    list(APPEND PYTORCH_QNNPACK_UKERNELS ${PYTORCH_QNNPACK_LOONGARCH_LASX_UKERNELS})
++    set_source_files_properties(${PYTORCH_QNNPACK_LOONGARCH_LASX_UKERNELS} PROPERTIES COMPILE_OPTIONS "-mlasx")
++    add_compile_definitions(PYTORCH_QNNPACK_LOONGARCH_ASX=1)
++  endif()
++  if(NOT (PYTORCH_QNNPACK_ENABLE_LSX AND PYTORCH_QNNPACK_COMPILER_LSX) AND
++     NOT (PYTORCH_QNNPACK_ENABLE_LASX AND PYTORCH_QNNPACK_COMPILER_LASX))
++    message(FATAL_ERROR "LoongArch QNNPACK requires LSX or LASX compiler support")
++  endif()
++  list(APPEND PYTORCH_QNNPACK_UKERNELS
++    src/q8vadd/scalar.c src/u8rmax/scalar.c src/u8clamp/scalar.c src/u8maxpool/scalar.c)
++endif()
+ if(CMAKE_SYSTEM_PROCESSOR MATCHES "^armv[5-8]" OR IOS_ARCH MATCHES "^armv7")
+   list(APPEND PYTORCH_QNNPACK_UKERNELS ${PYTORCH_QNNPACK_ARM_NEON_UKERNELS})
+   list(APPEND PYTORCH_QNNPACK_UKERNELS ${PYTORCH_QNNPACK_AARCH32_ASM_UKERNELS})
+@@ -668,6 +715,18 @@ if(PYTORCH_QNNPACK_BUILD_TESTS)
+   add_test(q8gavgpool-test q8gavgpool-test)
+ 
+   add_executable(requantization-test test/requantization.cc)
++  if(PYTORCH_QNNPACK_TARGET_PROCESSOR STREQUAL "loongarch64")
++    # The standalone test requires the reference implementations, which
++    # are no longer included in the production microkernel source set.
++    target_sources(requantization-test PRIVATE
++      src/requantization/fp32-scalar.c
++      src/requantization/fp32-psimd.c
++      src/requantization/precise-scalar.c
++      src/requantization/precise-psimd.c
++      src/requantization/q31-scalar.c
++      src/requantization/gemmlowp-scalar.c)
++    target_link_libraries(requantization-test PRIVATE psimd)
++  endif()
+   set_target_properties(requantization-test PROPERTIES
+     CXX_STANDARD 14
+     CXX_STANDARD_REQUIRED YES
+diff --git a/aten/src/ATen/native/quantized/cpu/qnnpack/src/init.c b/aten/src/ATen/native/quantized/cpu/qnnpack/src/init.c
+index 91a4433..0d674d7 100644
+--- a/aten/src/ATen/native/quantized/cpu/qnnpack/src/init.c
++++ b/aten/src/ATen/native/quantized/cpu/qnnpack/src/init.c
+@@ -357,6 +357,187 @@ static void init(void) {
+   pytorch_qnnp_params.u8rmax = pytorch_u8rmax_ukernel__sse2;
+   pytorch_qnnp_params.u8lut32norm = pytorch_u8lut32norm_ukernel__scalar;
+   pytorch_qnnp_params.x8lut = pytorch_x8lut_ukernel__scalar;
++#elif CPUINFO_ARCH_LOONGARCH64
++#if PYTORCH_QNNPACK_LOONGARCH_ASX
++  if (cpuinfo_has_loongarch_lasx()) {
++    pytorch_qnnp_params.q8conv = (struct pytorch_q8conv_parameters){
++        .gemm = pytorch_q8gemm_ukernel_4x8__lasx,
++        .conv = pytorch_q8conv_ukernel_4x8__lasx,
++        .gemm_dq = pytorch_q8gemm_dq_ukernel_4x8__lasx,
++        .mr = 4,
++        .nr = 8,
++        .kr = 1,
++    };
++    pytorch_qnnp_params.q8gemm_sparse_c1x4 = (struct pytorch_q8gemm_sparse_parameters){
++        .gemm_dq = NULL,
++        .packedA_w32_gemm_dq = pytorch_q8gemm_dq_sparse_1x4_ukernel_8x4_packedA_w32__lasx,
++        .packedA_w16_gemm_dq = pytorch_q8gemm_dq_sparse_1x4_ukernel_8x4_packedA_w16__lasx,
++        .packedA_w8_gemm_dq = pytorch_q8gemm_dq_sparse_1x4_ukernel_8x4_packedA_w8__lasx,
++        .packA = pytorch_q8gemm_sparse_packA_ukernel_8x4__lasx,
++        .mr = 8,
++        .nr = 4,
++        .kr = 4,
++        .log2_mr = 3,
++        .log2_row_block_size = 0,
++        .row_block_size = 1,
++        .col_block_size = 4,
++    };
++    pytorch_qnnp_params.q8dw9 = (struct pytorch_q8dwconv2d_up_parameters){
++        .updw = pytorch_q8dwconv_ukernel_up8x9__lasx,
++        .updw_per_channel = pytorch_q8dwconv_ukernel_up8x9_per_channel__lasx,
++        .cr = 8,
++    };
++    pytorch_qnnp_params.q8dw25 = (struct pytorch_q8dwconv2d_mp_parameters){
++        .mpdw = pytorch_q8dwconv_ukernel_mp8x25__lasx,
++        .mpdw_per_channel = pytorch_q8dwconv_ukernel_mp8x25_per_channel__lasx,
++        .cr = 8,
++    };
++    pytorch_qnnp_params.q8dw27 = (struct pytorch_q8dwconv3d_mp_parameters){
++        .mpdw = pytorch_q8dwconv_ukernel_mp8x27__lasx,
++        .cr = 8,
++    };
++    pytorch_qnnp_params.q8gemm_sparse_c8x1 = (struct pytorch_q8gemm_sparse_parameters){
++        .gemm_dq = NULL,
++        .packedA_w32_gemm_dq = pytorch_q8gemm_dq_sparse_8x1_ukernel_8x8_packedA_w32__lasx,
++        .packedA_w16_gemm_dq = pytorch_q8gemm_dq_sparse_8x1_ukernel_8x8_packedA_w16__lasx,
++        .packedA_w8_gemm_dq = pytorch_q8gemm_dq_sparse_8x1_ukernel_8x8_packedA_w8__lasx,
++        .packA = pytorch_q8gemm_sparse_packA_ukernel_8x4__lasx,
++        .mr = 8,
++        .nr = 8,
++        .kr = 4,
++        .log2_mr = 3,
++        .log2_row_block_size = 3,
++        .row_block_size = 8,
++        .col_block_size = 1,
++    };
++    pytorch_qnnp_params.q8vadd = pytorch_q8vadd_ukernel__lasx;
++    pytorch_qnnp_params.q8gavgpool = (struct pytorch_q8gavgpool_parameters){
++        .ltnr = pytorch_q8gavgpool_ukernel_up8xm__lasx,
++        .genr_lemr = pytorch_q8gavgpool_ukernel_up8x7__lasx,
++        .genr_gtmr = pytorch_q8gavgpool_ukernel_mp8x7p7q__lasx,
++        .mr = 7,
++        .nr = 8,
++    };
++    pytorch_qnnp_params.q8avgpool = (struct pytorch_q8avgpool_parameters){
++        .ltkr = pytorch_q8avgpool_ukernel_up8xm__lasx,
++        .gekr_lemr = pytorch_q8avgpool_ukernel_up8x9__lasx,
++        .gekr_gtmr = pytorch_q8avgpool_ukernel_mp8x9p8q__lasx,
++        .mr = 9,
++        .qr = 8,
++        .kr = 8,
++    };
++    pytorch_qnnp_params.u8maxpool = (struct pytorch_u8maxpool_parameters){
++        .ltkr = pytorch_u8maxpool_ukernel_sub16__lasx,
++        .gekr = pytorch_u8maxpool_ukernel_16x9p8q__lasx,
++        .mr = 9,
++        .qr = 8,
++        .kr = 16,
++    };
++    pytorch_qnnp_params.x8zip = (struct pytorch_x8zip_parameters){
++        .x2 = pytorch_qnnp_x8zip_x2__lasx,
++        .x3 = pytorch_qnnp_x8zip_x3__lasx,
++        .x4 = pytorch_qnnp_x8zip_x4__lasx,
++        .xm = pytorch_qnnp_x8zip_xm__lasx,
++    };
++    pytorch_qnnp_params.u8clamp = pytorch_u8clamp_ukernel__lasx;
++    pytorch_qnnp_params.u8rmax = pytorch_u8rmax_ukernel__lasx;
++  } else
++#endif
++#if PYTORCH_QNNPACK_LOONGARCH_SX
++  if (cpuinfo_has_loongarch_lsx()) {
++    pytorch_qnnp_params.q8conv = (struct pytorch_q8conv_parameters){
++        .gemm = pytorch_q8gemm_ukernel_4x8__lsx,
++        .conv = pytorch_q8conv_ukernel_4x8__lsx,
++        .gemm_dq = pytorch_q8gemm_dq_ukernel_4x8__lsx,
++        .mr = 4,
++        .nr = 8,
++        .kr = 1,
++    };
++    pytorch_qnnp_params.q8gemm_sparse_c1x4 = (struct pytorch_q8gemm_sparse_parameters){
++        .gemm_dq = NULL,
++        .packedA_w32_gemm_dq = pytorch_q8gemm_dq_sparse_1x4_ukernel_8x4_packedA_w32__lsx,
++        .packedA_w16_gemm_dq = pytorch_q8gemm_dq_sparse_1x4_ukernel_8x4_packedA_w16__lsx,
++        .packedA_w8_gemm_dq = pytorch_q8gemm_dq_sparse_1x4_ukernel_8x4_packedA_w8__lsx,
++        .packA = pytorch_q8gemm_sparse_packA_ukernel_8x4__lsx,
++        .mr = 8,
++        .nr = 4,
++        .kr = 4,
++        .log2_mr = 3,
++        .log2_row_block_size = 0,
++        .row_block_size = 1,
++        .col_block_size = 4,
++    };
++    pytorch_qnnp_params.q8dw9 = (struct pytorch_q8dwconv2d_up_parameters){
++        .updw = pytorch_q8dwconv_ukernel_up8x9__lsx,
++        .updw_per_channel = pytorch_q8dwconv_ukernel_up8x9_per_channel__lsx,
++        .cr = 8,
++    };
++    pytorch_qnnp_params.q8dw25 = (struct pytorch_q8dwconv2d_mp_parameters){
++        .mpdw = pytorch_q8dwconv_ukernel_mp8x25__lsx,
++        .mpdw_per_channel = pytorch_q8dwconv_ukernel_mp8x25_per_channel__lsx,
++        .cr = 8,
++    };
++    pytorch_qnnp_params.q8dw27 = (struct pytorch_q8dwconv3d_mp_parameters){
++        .mpdw = pytorch_q8dwconv_ukernel_mp8x27__lsx,
++        .cr = 8,
++    };
++    pytorch_qnnp_params.q8gemm_sparse_c8x1 = (struct pytorch_q8gemm_sparse_parameters){
++        .gemm_dq = NULL,
++        .packedA_w32_gemm_dq = pytorch_q8gemm_dq_sparse_8x1_ukernel_8x8_packedA_w32__lsx,
++        .packedA_w16_gemm_dq = pytorch_q8gemm_dq_sparse_8x1_ukernel_8x8_packedA_w16__lsx,
++        .packedA_w8_gemm_dq = pytorch_q8gemm_dq_sparse_8x1_ukernel_8x8_packedA_w8__lsx,
++        .packA = pytorch_q8gemm_sparse_packA_ukernel_8x4__lsx,
++        .mr = 8,
++        .nr = 8,
++        .kr = 4,
++        .log2_mr = 3,
++        .log2_row_block_size = 3,
++        .row_block_size = 8,
++        .col_block_size = 1,
++    };
++    pytorch_qnnp_params.q8vadd = pytorch_q8vadd_ukernel__lsx;
++    pytorch_qnnp_params.q8gavgpool = (struct pytorch_q8gavgpool_parameters){
++        .ltnr = pytorch_q8gavgpool_ukernel_up8xm__lsx,
++        .genr_lemr = pytorch_q8gavgpool_ukernel_up8x7__lsx,
++        .genr_gtmr = pytorch_q8gavgpool_ukernel_mp8x7p7q__lsx,
++        .mr = 7,
++        .nr = 8,
++    };
++    pytorch_qnnp_params.q8avgpool = (struct pytorch_q8avgpool_parameters){
++        .ltkr = pytorch_q8avgpool_ukernel_up8xm__lsx,
++        .gekr_lemr = pytorch_q8avgpool_ukernel_up8x9__lsx,
++        .gekr_gtmr = pytorch_q8avgpool_ukernel_mp8x9p8q__lsx,
++        .mr = 9,
++        .qr = 8,
++        .kr = 8,
++    };
++    pytorch_qnnp_params.u8maxpool = (struct pytorch_u8maxpool_parameters){
++        .ltkr = pytorch_u8maxpool_ukernel_sub16__lsx,
++        .gekr = pytorch_u8maxpool_ukernel_16x9p8q__lsx,
++        .mr = 9,
++        .qr = 8,
++        .kr = 16,
++    };
++    pytorch_qnnp_params.x8zip = (struct pytorch_x8zip_parameters){
++        .x2 = pytorch_qnnp_x8zip_x2__lsx,
++        .x3 = pytorch_qnnp_x8zip_x3__lsx,
++        .x4 = pytorch_qnnp_x8zip_x4__lsx,
++        .xm = pytorch_qnnp_x8zip_xm__lsx,
++    };
++    pytorch_qnnp_params.u8clamp = pytorch_u8clamp_ukernel__lsx;
++    pytorch_qnnp_params.u8rmax = pytorch_u8rmax_ukernel__lsx;
++  } else
++#endif
++  {
++    pytorch_qnnp_log_error(
++        "QNNPACK initialization failed: LSX/LASX is not supported");
++    return;
++  }
++  pytorch_qnnp_params.q8conv_xzp = (struct pytorch_q8conv_xzp_parameters){
++      .kthreshold = SIZE_MAX,
++  };
++  pytorch_qnnp_params.u8lut32norm = pytorch_u8lut32norm_ukernel__scalar;
++  pytorch_qnnp_params.x8lut = pytorch_x8lut_ukernel__scalar;
+ #else
+ #error "Unsupported architecture"
+ #endif
+diff --git a/aten/src/ATen/native/quantized/cpu/qnnpack/src/q8avgpool/lasx.c b/aten/src/ATen/native/quantized/cpu/qnnpack/src/q8avgpool/lasx.c
+new file mode 100644
+index 0000000..869e34a
+--- /dev/null
++++ b/aten/src/ATen/native/quantized/cpu/qnnpack/src/q8avgpool/lasx.c
+@@ -0,0 +1,82 @@
++/*
++ * Copyright (c) Facebook, Inc. and its affiliates.
++ * All rights reserved.
++ *
++ * This source code is licensed under the BSD-style license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++#include <assert.h>
++#include <qnnpack/q8avgpool.h>
++#include <qnnpack/pooling-lasx.h>
++
++static void avgpool_pass(
++    size_t ks, size_t padded_ks, size_t kc, const uint8_t* const* input, const uint8_t* zero,
++    int32_t* buffer, uint8_t* output, bool first,
++    const union pytorch_qnnp_avgpool_quantization_params* params) {
++  for (size_t c = 0; c < kc; c += 8) {
++    const size_t tail = kc - c < 8 ? kc - c : 8;
++    __m256i acc = first
++        ? __lasx_xvreplgr2vr_w(params->scalar.bias)
++        : pytorch_qnnp_lasx_load_pool_acc(buffer + c, tail);
++    for (size_t k = 0; k < padded_ks; k++) {
++      const uint8_t* row = k < ks ? input[k] : zero;
++      acc = __lasx_xvadd_w(acc, pytorch_qnnp_lasx_load_u8(row + c, tail));
++    }
++    if (output != NULL) {
++      pytorch_qnnp_lasx_store_pool(acc, tail, output + c, params);
++    } else {
++      pytorch_qnnp_lasx_store_pool_acc(acc, tail, buffer + c);
++    }
++  }
++}
++
++static void avgpool_unipass(
++    size_t n, size_t ks, size_t padded_ks, size_t kc, const uint8_t** input,
++    const uint8_t* zero, uint8_t* output, size_t input_increment, size_t output_increment,
++    const union pytorch_qnnp_avgpool_quantization_params* params) {
++  do {
++    avgpool_pass(ks, padded_ks, kc, input, zero, NULL, output, true, params);
++    input = (const uint8_t**)((uintptr_t)input + input_increment);
++    output = (uint8_t*)((uintptr_t)(output + kc) + output_increment);
++  } while (--n != 0);
++}
++
++void pytorch_q8avgpool_ukernel_up8xm__lasx(
++    size_t n, size_t ks, size_t kc, const uint8_t** input,
++    const uint8_t* zero, uint8_t* output, size_t input_increment,
++    size_t output_increment,
++    const union pytorch_qnnp_avgpool_quantization_params params[RESTRICT_STATIC 1]) {
++  assert(n != 0 && ks != 0 && kc < 8);
++  avgpool_unipass(n, ks, ks, kc, input, zero, output, input_increment, output_increment, params);
++}
++
++void pytorch_q8avgpool_ukernel_up8x9__lasx(
++    size_t n, size_t ks, size_t kc, const uint8_t** input,
++    const uint8_t* zero, uint8_t* output, size_t input_increment,
++    size_t output_increment,
++    const union pytorch_qnnp_avgpool_quantization_params params[RESTRICT_STATIC 1]) {
++  assert(n != 0 && ks != 0 && ks <= 9 && kc >= 8);
++  avgpool_unipass(n, ks, 9, kc, input, zero, output, input_increment, output_increment, params);
++}
++
++void pytorch_q8avgpool_ukernel_mp8x9p8q__lasx(
++    size_t n, size_t ks, size_t kc, const uint8_t** input,
++    const uint8_t* zero, int32_t* buffer, uint8_t* output,
++    size_t input_increment, size_t output_increment,
++    const union pytorch_qnnp_avgpool_quantization_params params[RESTRICT_STATIC 1]) {
++  assert(n != 0 && ks > 9 && kc >= 8);
++  do {
++    avgpool_pass(9, 9, kc, input, zero, buffer, NULL, true, params);
++    input += 9;
++    size_t remaining = ks - 9;
++    while (remaining > 8) {
++      avgpool_pass(8, 8, kc, input, zero, buffer, NULL, false, params);
++      input += 8;
++      remaining -= 8;
++    }
++    avgpool_pass(remaining, 8, kc, input, zero, buffer, output, false, params);
++    input = (const uint8_t**)((uintptr_t)input + input_increment);
++    output = (uint8_t*)((uintptr_t)(output + kc) + output_increment);
++  } while (--n != 0);
++}
+diff --git a/aten/src/ATen/native/quantized/cpu/qnnpack/src/q8avgpool/lsx.c b/aten/src/ATen/native/quantized/cpu/qnnpack/src/q8avgpool/lsx.c
+new file mode 100644
+index 0000000..1695d54
+--- /dev/null
++++ b/aten/src/ATen/native/quantized/cpu/qnnpack/src/q8avgpool/lsx.c
+@@ -0,0 +1,82 @@
++/*
++ * Copyright (c) Facebook, Inc. and its affiliates.
++ * All rights reserved.
++ *
++ * This source code is licensed under the BSD-style license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++#include <assert.h>
++#include <qnnpack/q8avgpool.h>
++#include <qnnpack/pooling-lsx.h>
++
++static void avgpool_pass(
++    size_t ks, size_t padded_ks, size_t kc, const uint8_t* const* input, const uint8_t* zero,
++    int32_t* buffer, uint8_t* output, bool first,
++    const union pytorch_qnnp_avgpool_quantization_params* params) {
++  for (size_t c = 0; c < kc; c += 4) {
++    const size_t tail = kc - c < 4 ? kc - c : 4;
++    __m128i acc = first
++        ? __lsx_vreplgr2vr_w(params->scalar.bias)
++        : pytorch_qnnp_lsx_load_pool_acc(buffer + c, tail);
++    for (size_t k = 0; k < padded_ks; k++) {
++      const uint8_t* row = k < ks ? input[k] : zero;
++      acc = __lsx_vadd_w(acc, pytorch_qnnp_lsx_load_u8(row + c, tail));
++    }
++    if (output != NULL) {
++      pytorch_qnnp_lsx_store_pool(acc, tail, output + c, params);
++    } else {
++      pytorch_qnnp_lsx_store_pool_acc(acc, tail, buffer + c);
++    }
++  }
++}
++
++static void avgpool_unipass(
++    size_t n, size_t ks, size_t padded_ks, size_t kc, const uint8_t** input,
++    const uint8_t* zero, uint8_t* output, size_t input_increment, size_t output_increment,
++    const union pytorch_qnnp_avgpool_quantization_params* params) {
++  do {
++    avgpool_pass(ks, padded_ks, kc, input, zero, NULL, output, true, params);
++    input = (const uint8_t**)((uintptr_t)input + input_increment);
++    output = (uint8_t*)((uintptr_t)(output + kc) + output_increment);
++  } while (--n != 0);
++}
++
++void pytorch_q8avgpool_ukernel_up8xm__lsx(
++    size_t n, size_t ks, size_t kc, const uint8_t** input,
++    const uint8_t* zero, uint8_t* output, size_t input_increment,
++    size_t output_increment,
++    const union pytorch_qnnp_avgpool_quantization_params params[RESTRICT_STATIC 1]) {
++  assert(n != 0 && ks != 0 && kc < 8);
++  avgpool_unipass(n, ks, ks, kc, input, zero, output, input_increment, output_increment, params);
++}
++
++void pytorch_q8avgpool_ukernel_up8x9__lsx(
++    size_t n, size_t ks, size_t kc, const uint8_t** input,
++    const uint8_t* zero, uint8_t* output, size_t input_increment,
++    size_t output_increment,
++    const union pytorch_qnnp_avgpool_quantization_params params[RESTRICT_STATIC 1]) {
++  assert(n != 0 && ks != 0 && ks <= 9 && kc >= 8);
++  avgpool_unipass(n, ks, 9, kc, input, zero, output, input_increment, output_increment, params);
++}
++
++void pytorch_q8avgpool_ukernel_mp8x9p8q__lsx(
++    size_t n, size_t ks, size_t kc, const uint8_t** input,
++    const uint8_t* zero, int32_t* buffer, uint8_t* output,
++    size_t input_increment, size_t output_increment,
++    const union pytorch_qnnp_avgpool_quantization_params params[RESTRICT_STATIC 1]) {
++  assert(n != 0 && ks > 9 && kc >= 8);
++  do {
++    avgpool_pass(9, 9, kc, input, zero, buffer, NULL, true, params);
++    input += 9;
++    size_t remaining = ks - 9;
++    while (remaining > 8) {
++      avgpool_pass(8, 8, kc, input, zero, buffer, NULL, false, params);
++      input += 8;
++      remaining -= 8;
++    }
++    avgpool_pass(remaining, 8, kc, input, zero, buffer, output, false, params);
++    input = (const uint8_t**)((uintptr_t)input + input_increment);
++    output = (uint8_t*)((uintptr_t)(output + kc) + output_increment);
++  } while (--n != 0);
++}
+diff --git a/aten/src/ATen/native/quantized/cpu/qnnpack/src/q8conv/lasx.c b/aten/src/ATen/native/quantized/cpu/qnnpack/src/q8conv/lasx.c
+new file mode 100644
+index 0000000..7c88660
+--- /dev/null
++++ b/aten/src/ATen/native/quantized/cpu/qnnpack/src/q8conv/lasx.c
+@@ -0,0 +1,45 @@
++/*
++ * Copyright (c) Facebook, Inc. and its affiliates.
++ * All rights reserved.
++ *
++ * This source code is licensed under the BSD-style license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++#include <assert.h>
++#include <qnnpack/q8conv.h>
++#include <qnnpack/conv-lasx.h>
++
++void pytorch_q8conv_ukernel_4x8__lasx(
++    size_t mr, size_t nr, size_t kc, size_t ks, const uint8_t** restrict a,
++    const void* restrict weights, uint8_t* restrict c, size_t c_stride,
++    size_t output_channel_index,
++    const union pytorch_qnnp_conv_quantization_params params[RESTRICT_STATIC 1]) {
++  assert(mr <= 4 && nr <= 8);
++#if PYTORCH_QNNPACK_RUNTIME_QUANTIZATION
++  const int32_t input_zp = params->scalar.input_zero_point;
++#else
++  const int32_t input_zp = 0;
++#endif
++  const uint8_t* w = (const uint8_t*)weights + 8 * sizeof(int32_t);
++  for (size_t j = 0; j < nr; j += 8) {
++    const size_t tail = nr - j < 8 ? nr - j : 8;
++    const size_t channel = output_channel_index + j;
++    const __m256i kernel_zp = pytorch_qnnp_lasx_load_u8(params->scalar.kernel_zero_points + channel, tail);
++    const __m256i bias = pytorch_qnnp_lasx_load_pool_acc((const int32_t*)weights + j, tail);
++    __m256i acc[4] = {bias, bias, bias, bias};
++    for (size_t s = 0; s < ks; s++) {
++      for (size_t p = 0; p < kc; p++) {
++        const __m256i weight = __lasx_xvsub_w(
++            pytorch_qnnp_lasx_load_u8(w + (s * kc + p) * 8 + j, tail), kernel_zp);
++        for (size_t i = 0; i < mr; i++) {
++          acc[i] = __lasx_xvmadd_w(acc[i], weight, __lasx_xvreplgr2vr_w((int32_t)a[s * 4 + i][p] - input_zp));
++        }
++      }
++    }
++    for (size_t i = 0; i < mr; i++) {
++      pytorch_qnnp_lasx_requantize_conv(acc[i], tail, c + i * c_stride + j,
++          params->scalar.requantization_scales + channel, params);
++    }
++  }
++}
+diff --git a/aten/src/ATen/native/quantized/cpu/qnnpack/src/q8conv/lsx.c b/aten/src/ATen/native/quantized/cpu/qnnpack/src/q8conv/lsx.c
+new file mode 100644
+index 0000000..c809ea5
+--- /dev/null
++++ b/aten/src/ATen/native/quantized/cpu/qnnpack/src/q8conv/lsx.c
+@@ -0,0 +1,45 @@
++/*
++ * Copyright (c) Facebook, Inc. and its affiliates.
++ * All rights reserved.
++ *
++ * This source code is licensed under the BSD-style license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++#include <assert.h>
++#include <qnnpack/q8conv.h>
++#include <qnnpack/conv-lsx.h>
++
++void pytorch_q8conv_ukernel_4x8__lsx(
++    size_t mr, size_t nr, size_t kc, size_t ks, const uint8_t** restrict a,
++    const void* restrict weights, uint8_t* restrict c, size_t c_stride,
++    size_t output_channel_index,
++    const union pytorch_qnnp_conv_quantization_params params[RESTRICT_STATIC 1]) {
++  assert(mr <= 4 && nr <= 8);
++#if PYTORCH_QNNPACK_RUNTIME_QUANTIZATION
++  const int32_t input_zp = params->scalar.input_zero_point;
++#else
++  const int32_t input_zp = 0;
++#endif
++  const uint8_t* w = (const uint8_t*)weights + 8 * sizeof(int32_t);
++  for (size_t j = 0; j < nr; j += 4) {
++    const size_t tail = nr - j < 4 ? nr - j : 4;
++    const size_t channel = output_channel_index + j;
++    const __m128i kernel_zp = pytorch_qnnp_lsx_load_u8(params->scalar.kernel_zero_points + channel, tail);
++    const __m128i bias = pytorch_qnnp_lsx_load_pool_acc((const int32_t*)weights + j, tail);
++    __m128i acc[4] = {bias, bias, bias, bias};
++    for (size_t s = 0; s < ks; s++) {
++      for (size_t p = 0; p < kc; p++) {
++        const __m128i weight = __lsx_vsub_w(
++            pytorch_qnnp_lsx_load_u8(w + (s * kc + p) * 8 + j, tail), kernel_zp);
++        for (size_t i = 0; i < mr; i++) {
++          acc[i] = __lsx_vmadd_w(acc[i], weight, __lsx_vreplgr2vr_w((int32_t)a[s * 4 + i][p] - input_zp));
++        }
++      }
++    }
++    for (size_t i = 0; i < mr; i++) {
++      pytorch_qnnp_lsx_requantize_conv(acc[i], tail, c + i * c_stride + j,
++          params->scalar.requantization_scales + channel, params);
++    }
++  }
++}
+diff --git a/aten/src/ATen/native/quantized/cpu/qnnpack/src/q8dwconv/lasx.c b/aten/src/ATen/native/quantized/cpu/qnnpack/src/q8dwconv/lasx.c
+new file mode 100644
+index 0000000..54b76f0
+--- /dev/null
++++ b/aten/src/ATen/native/quantized/cpu/qnnpack/src/q8dwconv/lasx.c
+@@ -0,0 +1,157 @@
++/*
++ * Copyright (c) Facebook, Inc. and its affiliates.
++ * All rights reserved.
++ *
++ * This source code is licensed under the BSD-style license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++#include <assert.h>
++#include <qnnpack/q8dwconv.h>
++#include <qnnpack/pooling-lasx.h>
++
++static inline void requantize(
++    __m256i acc, size_t n, uint8_t* output, const float* scales,
++    bool per_channel, const union pytorch_qnnp_conv_quantization_params* params) {
++  __m256 scale;
++  if (per_channel) {
++    float values[8] = {0};
++    memcpy(values, scales, n * sizeof(float));
++    scale = (__m256)__lasx_xvld(values, 0);
++  } else {
++    scale = pytorch_qnnp_lasx_broadcast_f32(scales[0]);
++  }
++  const __m256 lo = pytorch_qnnp_lasx_broadcast_f32((float)params->scalar.output_min_less_zero_point);
++  const __m256 hi = pytorch_qnnp_lasx_broadcast_f32((float)params->scalar.output_max_less_zero_point);
++  const __m256 scaled = __lasx_xvfmul_s(__lasx_xvffint_s_w(acc), scale);
++  const __m256 clamped = __lasx_xvfmin_s(__lasx_xvfmax_s(scaled, lo), hi);
++  const __m256i result = __lasx_xvadd_w(__lasx_xvftint_w_s(clamped),
++      __lasx_xvreplgr2vr_w(params->scalar.output_zero_point));
++  const pytorch_qnnp_lasx_u8 bytes =
++      __builtin_convertvector((pytorch_qnnp_lasx_u32)result, pytorch_qnnp_lasx_u8);
++  memcpy(output, &bytes, n);
++}
++
++static void depthwise_pass(
++    size_t channels, size_t kernel_size, const uint8_t* const* input,
++    const uint8_t* weights, int32_t* buffer, uint8_t* output,
++    bool first, bool per_channel,
++    const union pytorch_qnnp_conv_quantization_params* params) {
++  const size_t packed_stride = 8 * kernel_size + (first ? 8 * sizeof(int32_t) : 0);
++#if PYTORCH_QNNPACK_RUNTIME_QUANTIZATION
++  const __m256i input_zp = __lasx_xvreplgr2vr_w(params->scalar.input_zero_point);
++#else
++  const __m256i input_zp = __lasx_xvreplgr2vr_w(0);
++#endif
++  for (size_t c = 0; c < channels; c += 8) {
++    const size_t tail = channels - c < 8 ? channels - c : 8;
++    const uint8_t* w = weights + (c / 8) * packed_stride;
++    __m256i acc;
++    if (first) {
++      acc = pytorch_qnnp_lasx_load_pool_acc((const int32_t*)w + c % 8, tail);
++      w += 8 * sizeof(int32_t);
++    } else {
++      acc = pytorch_qnnp_lasx_load_pool_acc(buffer + c, tail);
++    }
++    const __m256i kernel_zp = per_channel
++        ? pytorch_qnnp_lasx_load_u8(params->scalar.kernel_zero_points + c, tail)
++        : __lasx_xvreplgr2vr_w(params->scalar.kernel_zero_points[0]);
++    for (size_t k = 0; k < kernel_size; k++) {
++      const __m256i vi = __lasx_xvsub_w(pytorch_qnnp_lasx_load_u8(input[k] + c, tail), input_zp);
++      const __m256i vw = __lasx_xvsub_w(pytorch_qnnp_lasx_load_u8(w + k * 8 + c % 8, tail), kernel_zp);
++      acc = __lasx_xvmadd_w(acc, vi, vw);
++    }
++    if (output != NULL) {
++      requantize(acc, tail, output + c,
++          params->scalar.requantization_scales + (per_channel ? c : 0),
++          per_channel, params);
++    } else {
++      pytorch_qnnp_lasx_store_pool_acc(acc, tail, buffer + c);
++    }
++  }
++}
++
++static void dwconv9(
++    size_t channels, size_t width, const uint8_t** input,
++    const void* weights, uint8_t* output, size_t input_stride,
++    size_t output_increment, bool per_channel,
++    const union pytorch_qnnp_conv_quantization_params* params) {
++  do {
++    depthwise_pass(channels, 9, input, weights, NULL, output, true, per_channel, params);
++    input = (const uint8_t**)((uintptr_t)input + input_stride);
++    output += channels + output_increment;
++  } while (--width != 0);
++}
++
++static void dwconv25(
++    size_t channels, size_t width, const uint8_t** input,
++    const void* weights, int32_t* buffer, uint8_t* output, size_t input_stride,
++    size_t output_increment, bool per_channel,
++    const union pytorch_qnnp_conv_quantization_params* params) {
++  const size_t packed_channels = (channels + 7) & -8;
++  const uint8_t* w = weights;
++  do {
++    depthwise_pass(channels, 10, input, w, buffer, NULL, true, per_channel, params);
++    depthwise_pass(channels, 10, input + 10, w + (4 + 10) * packed_channels,
++        buffer, NULL, false, per_channel, params);
++    depthwise_pass(channels, 5, input + 20, w + (4 + 20) * packed_channels,
++        buffer, output, false, per_channel, params);
++    input = (const uint8_t**)((uintptr_t)input + input_stride);
++    output += channels + output_increment;
++  } while (--width != 0);
++}
++
++void pytorch_q8dwconv_ukernel_up8x9__lasx(
++    size_t channels, size_t output_width, const uint8_t** input,
++    const void* weights, uint8_t* output, size_t input_stride,
++    size_t output_increment,
++    const union pytorch_qnnp_conv_quantization_params params[RESTRICT_STATIC 1]) {
++  dwconv9(channels, output_width, input, weights, output, input_stride, output_increment, false, params);
++}
++
++void pytorch_q8dwconv_ukernel_mp8x25__lasx(
++    size_t channels, size_t output_width, const uint8_t** input,
++    const void* weights, int32_t* buffer, uint8_t* output, size_t input_stride,
++    size_t output_increment,
++    const union pytorch_qnnp_conv_quantization_params params[RESTRICT_STATIC 1]) {
++  dwconv25(channels, output_width, input, weights, buffer, output, input_stride, output_increment, false, params);
++}
++
++void pytorch_q8dwconv_ukernel_up8x9_per_channel__lasx(
++    size_t channels, size_t output_width, const uint8_t** input,
++    const void* weights, uint8_t* output, size_t input_stride,
++    size_t output_increment,
++    const union pytorch_qnnp_conv_quantization_params params[RESTRICT_STATIC 1]) {
++  dwconv9(channels, output_width, input, weights, output, input_stride, output_increment, true, params);
++}
++
++void pytorch_q8dwconv_ukernel_mp8x25_per_channel__lasx(
++    size_t channels, size_t output_width, const uint8_t** input,
++    const void* weights, int32_t* buffer, uint8_t* output, size_t input_stride,
++    size_t output_increment,
++    const union pytorch_qnnp_conv_quantization_params params[RESTRICT_STATIC 1]) {
++  dwconv25(channels, output_width, input, weights, buffer, output, input_stride, output_increment, true, params);
++}
++
++void pytorch_q8dwconv_ukernel_mp8x27__lasx(
++    size_t channels, size_t output_height, size_t output_width,
++    const uint8_t** input, const void* weights, int32_t* buffer,
++    uint8_t* output, size_t input_row_stride, size_t input_col_stride,
++    size_t output_increment,
++    const union pytorch_qnnp_conv_quantization_params params[RESTRICT_STATIC 1]) {
++  const size_t packed_channels = (channels + 7) & -8;
++  const uint8_t* w = weights;
++  for (size_t y = 0; y < output_height; y++) {
++    const uint8_t** row = input;
++    for (size_t x = 0; x < output_width; x++) {
++      depthwise_pass(channels, 9, input, w, buffer, NULL, true, true, params);
++      depthwise_pass(channels, 9, input + 9, w + (4 + 9) * packed_channels,
++          buffer, NULL, false, true, params);
++      depthwise_pass(channels, 9, input + 18, w + (4 + 18) * packed_channels,
++          buffer, output, false, true, params);
++      input = (const uint8_t**)((uintptr_t)input + input_col_stride);
++      output += channels + output_increment;
++    }
++    input = (const uint8_t**)((uintptr_t)row + input_row_stride);
++  }
++}
+diff --git a/aten/src/ATen/native/quantized/cpu/qnnpack/src/q8dwconv/lsx.c b/aten/src/ATen/native/quantized/cpu/qnnpack/src/q8dwconv/lsx.c
+new file mode 100644
+index 0000000..8befc0c
+--- /dev/null
++++ b/aten/src/ATen/native/quantized/cpu/qnnpack/src/q8dwconv/lsx.c
+@@ -0,0 +1,157 @@
++/*
++ * Copyright (c) Facebook, Inc. and its affiliates.
++ * All rights reserved.
++ *
++ * This source code is licensed under the BSD-style license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++#include <assert.h>
++#include <qnnpack/q8dwconv.h>
++#include <qnnpack/pooling-lsx.h>
++
++static inline void requantize(
++    __m128i acc, size_t n, uint8_t* output, const float* scales,
++    bool per_channel, const union pytorch_qnnp_conv_quantization_params* params) {
++  __m128 scale;
++  if (per_channel) {
++    float values[4] = {0};
++    memcpy(values, scales, n * sizeof(float));
++    scale = (__m128)__lsx_vld(values, 0);
++  } else {
++    scale = pytorch_qnnp_lsx_broadcast_f32(scales[0]);
++  }
++  const __m128 lo = pytorch_qnnp_lsx_broadcast_f32((float)params->scalar.output_min_less_zero_point);
++  const __m128 hi = pytorch_qnnp_lsx_broadcast_f32((float)params->scalar.output_max_less_zero_point);
++  const __m128 scaled = __lsx_vfmul_s(__lsx_vffint_s_w(acc), scale);
++  const __m128 clamped = __lsx_vfmin_s(__lsx_vfmax_s(scaled, lo), hi);
++  const __m128i result = __lsx_vadd_w(__lsx_vftint_w_s(clamped),
++      __lsx_vreplgr2vr_w(params->scalar.output_zero_point));
++  const pytorch_qnnp_lsx_u8 bytes =
++      __builtin_convertvector((pytorch_qnnp_lsx_u32)result, pytorch_qnnp_lsx_u8);
++  memcpy(output, &bytes, n);
++}
++
++static void depthwise_pass(
++    size_t channels, size_t kernel_size, const uint8_t* const* input,
++    const uint8_t* weights, int32_t* buffer, uint8_t* output,
++    bool first, bool per_channel,
++    const union pytorch_qnnp_conv_quantization_params* params) {
++  const size_t packed_stride = 8 * kernel_size + (first ? 8 * sizeof(int32_t) : 0);
++#if PYTORCH_QNNPACK_RUNTIME_QUANTIZATION
++  const __m128i input_zp = __lsx_vreplgr2vr_w(params->scalar.input_zero_point);
++#else
++  const __m128i input_zp = __lsx_vreplgr2vr_w(0);
++#endif
++  for (size_t c = 0; c < channels; c += 4) {
++    const size_t tail = channels - c < 4 ? channels - c : 4;
++    const uint8_t* w = weights + (c / 8) * packed_stride;
++    __m128i acc;
++    if (first) {
++      acc = pytorch_qnnp_lsx_load_pool_acc((const int32_t*)w + c % 8, tail);
++      w += 8 * sizeof(int32_t);
++    } else {
++      acc = pytorch_qnnp_lsx_load_pool_acc(buffer + c, tail);
++    }
++    const __m128i kernel_zp = per_channel
++        ? pytorch_qnnp_lsx_load_u8(params->scalar.kernel_zero_points + c, tail)
++        : __lsx_vreplgr2vr_w(params->scalar.kernel_zero_points[0]);
++    for (size_t k = 0; k < kernel_size; k++) {
++      const __m128i vi = __lsx_vsub_w(pytorch_qnnp_lsx_load_u8(input[k] + c, tail), input_zp);
++      const __m128i vw = __lsx_vsub_w(pytorch_qnnp_lsx_load_u8(w + k * 8 + c % 8, tail), kernel_zp);
++      acc = __lsx_vmadd_w(acc, vi, vw);
++    }
++    if (output != NULL) {
++      requantize(acc, tail, output + c,
++          params->scalar.requantization_scales + (per_channel ? c : 0),
++          per_channel, params);
++    } else {
++      pytorch_qnnp_lsx_store_pool_acc(acc, tail, buffer + c);
++    }
++  }
++}
++
++static void dwconv9(
++    size_t channels, size_t width, const uint8_t** input,
++    const void* weights, uint8_t* output, size_t input_stride,
++    size_t output_increment, bool per_channel,
++    const union pytorch_qnnp_conv_quantization_params* params) {
++  do {
++    depthwise_pass(channels, 9, input, weights, NULL, output, true, per_channel, params);
++    input = (const uint8_t**)((uintptr_t)input + input_stride);
++    output += channels + output_increment;
++  } while (--width != 0);
++}
++
++static void dwconv25(
++    size_t channels, size_t width, const uint8_t** input,
++    const void* weights, int32_t* buffer, uint8_t* output, size_t input_stride,
++    size_t output_increment, bool per_channel,
++    const union pytorch_qnnp_conv_quantization_params* params) {
++  const size_t packed_channels = (channels + 7) & -8;
++  const uint8_t* w = weights;
++  do {
++    depthwise_pass(channels, 10, input, w, buffer, NULL, true, per_channel, params);
++    depthwise_pass(channels, 10, input + 10, w + (4 + 10) * packed_channels,
++        buffer, NULL, false, per_channel, params);
++    depthwise_pass(channels, 5, input + 20, w + (4 + 20) * packed_channels,
++        buffer, output, false, per_channel, params);
++    input = (const uint8_t**)((uintptr_t)input + input_stride);
++    output += channels + output_increment;
++  } while (--width != 0);
++}
++
++void pytorch_q8dwconv_ukernel_up8x9__lsx(
++    size_t channels, size_t output_width, const uint8_t** input,
++    const void* weights, uint8_t* output, size_t input_stride,
++    size_t output_increment,
++    const union pytorch_qnnp_conv_quantization_params params[RESTRICT_STATIC 1]) {
++  dwconv9(channels, output_width, input, weights, output, input_stride, output_increment, false, params);
++}
++
++void pytorch_q8dwconv_ukernel_mp8x25__lsx(
++    size_t channels, size_t output_width, const uint8_t** input,
++    const void* weights, int32_t* buffer, uint8_t* output, size_t input_stride,
++    size_t output_increment,
++    const union pytorch_qnnp_conv_quantization_params params[RESTRICT_STATIC 1]) {
++  dwconv25(channels, output_width, input, weights, buffer, output, input_stride, output_increment, false, params);
++}
++
++void pytorch_q8dwconv_ukernel_up8x9_per_channel__lsx(
++    size_t channels, size_t output_width, const uint8_t** input,
++    const void* weights, uint8_t* output, size_t input_stride,
++    size_t output_increment,
++    const union pytorch_qnnp_conv_quantization_params params[RESTRICT_STATIC 1]) {
++  dwconv9(channels, output_width, input, weights, output, input_stride, output_increment, true, params);
++}
++
++void pytorch_q8dwconv_ukernel_mp8x25_per_channel__lsx(
++    size_t channels, size_t output_width, const uint8_t** input,
++    const void* weights, int32_t* buffer, uint8_t* output, size_t input_stride,
++    size_t output_increment,
++    const union pytorch_qnnp_conv_quantization_params params[RESTRICT_STATIC 1]) {
++  dwconv25(channels, output_width, input, weights, buffer, output, input_stride, output_increment, true, params);
++}
++
++void pytorch_q8dwconv_ukernel_mp8x27__lsx(
++    size_t channels, size_t output_height, size_t output_width,
++    const uint8_t** input, const void* weights, int32_t* buffer,
++    uint8_t* output, size_t input_row_stride, size_t input_col_stride,
++    size_t output_increment,
++    const union pytorch_qnnp_conv_quantization_params params[RESTRICT_STATIC 1]) {
++  const size_t packed_channels = (channels + 7) & -8;
++  const uint8_t* w = weights;
++  for (size_t y = 0; y < output_height; y++) {
++    const uint8_t** row = input;
++    for (size_t x = 0; x < output_width; x++) {
++      depthwise_pass(channels, 9, input, w, buffer, NULL, true, true, params);
++      depthwise_pass(channels, 9, input + 9, w + (4 + 9) * packed_channels,
++          buffer, NULL, false, true, params);
++      depthwise_pass(channels, 9, input + 18, w + (4 + 18) * packed_channels,
++          buffer, output, false, true, params);
++      input = (const uint8_t**)((uintptr_t)input + input_col_stride);
++      output += channels + output_increment;
++    }
++    input = (const uint8_t**)((uintptr_t)row + input_row_stride);
++  }
++}
+diff --git a/aten/src/ATen/native/quantized/cpu/qnnpack/src/q8gavgpool/lasx.c b/aten/src/ATen/native/quantized/cpu/qnnpack/src/q8gavgpool/lasx.c
+new file mode 100644
+index 0000000..1d75569
+--- /dev/null
++++ b/aten/src/ATen/native/quantized/cpu/qnnpack/src/q8gavgpool/lasx.c
+@@ -0,0 +1,66 @@
++/*
++ * Copyright (c) Facebook, Inc. and its affiliates.
++ * All rights reserved.
++ *
++ * This source code is licensed under the BSD-style license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++#include <assert.h>
++#include <qnnpack/q8gavgpool.h>
++#include <qnnpack/pooling-lasx.h>
++
++static void gavgpool_pass(
++    size_t m, size_t n, const uint8_t* input, size_t input_stride,
++    int32_t* buffer, uint8_t* output, bool first,
++    const union pytorch_qnnp_avgpool_quantization_params* params) {
++  for (size_t c = 0; c < n; c += 8) {
++    const size_t tail = n - c < 8 ? n - c : 8;
++    __m256i acc = first
++        ? __lasx_xvreplgr2vr_w(params->scalar.bias)
++        : pytorch_qnnp_lasx_load_pool_acc(buffer + c, tail);
++    for (size_t k = 0; k < m; k++) {
++      acc = __lasx_xvadd_w(acc, pytorch_qnnp_lasx_load_u8(input + k * input_stride + c, tail));
++    }
++    if (output != NULL) {
++      pytorch_qnnp_lasx_store_pool(acc, tail, output + c, params);
++    } else {
++      pytorch_qnnp_lasx_store_pool_acc(acc, tail, buffer + c);
++    }
++  }
++}
++
++void pytorch_q8gavgpool_ukernel_up8xm__lasx(
++    size_t m, size_t n, const uint8_t* input, size_t input_stride,
++    const uint8_t* zero, uint8_t* output,
++    const union pytorch_qnnp_avgpool_quantization_params params[RESTRICT_STATIC 1]) {
++  assert(m >= 1 && n < 8);
++  (void)zero;
++  gavgpool_pass(m, n, input, input_stride, NULL, output, true, params);
++}
++
++void pytorch_q8gavgpool_ukernel_up8x7__lasx(
++    size_t m, size_t n, const uint8_t* input, size_t input_stride,
++    const uint8_t* zero, uint8_t* output,
++    const union pytorch_qnnp_avgpool_quantization_params params[RESTRICT_STATIC 1]) {
++  assert(m >= 1 && m <= 7 && n >= 8);
++  (void)zero;
++  gavgpool_pass(m, n, input, input_stride, NULL, output, true, params);
++}
++
++void pytorch_q8gavgpool_ukernel_mp8x7p7q__lasx(
++    size_t m, size_t n, const uint8_t* input, size_t input_stride,
++    const uint8_t* zero, int32_t* buffer, uint8_t* output,
++    const union pytorch_qnnp_avgpool_quantization_params params[RESTRICT_STATIC 1]) {
++  assert(m > 7 && n >= 8);
++  (void)zero;
++  gavgpool_pass(7, n, input, input_stride, buffer, NULL, true, params);
++  input += 7 * input_stride;
++  m -= 7;
++  while (m > 7) {
++    gavgpool_pass(7, n, input, input_stride, buffer, NULL, false, params);
++    input += 7 * input_stride;
++    m -= 7;
++  }
++  gavgpool_pass(m, n, input, input_stride, buffer, output, false, params);
++}
+diff --git a/aten/src/ATen/native/quantized/cpu/qnnpack/src/q8gavgpool/lsx.c b/aten/src/ATen/native/quantized/cpu/qnnpack/src/q8gavgpool/lsx.c
+new file mode 100644
+index 0000000..7e5f6f5
+--- /dev/null
++++ b/aten/src/ATen/native/quantized/cpu/qnnpack/src/q8gavgpool/lsx.c
+@@ -0,0 +1,66 @@
++/*
++ * Copyright (c) Facebook, Inc. and its affiliates.
++ * All rights reserved.
++ *
++ * This source code is licensed under the BSD-style license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++#include <assert.h>
++#include <qnnpack/q8gavgpool.h>
++#include <qnnpack/pooling-lsx.h>
++
++static void gavgpool_pass(
++    size_t m, size_t n, const uint8_t* input, size_t input_stride,
++    int32_t* buffer, uint8_t* output, bool first,
++    const union pytorch_qnnp_avgpool_quantization_params* params) {
++  for (size_t c = 0; c < n; c += 4) {
++    const size_t tail = n - c < 4 ? n - c : 4;
++    __m128i acc = first
++        ? __lsx_vreplgr2vr_w(params->scalar.bias)
++        : pytorch_qnnp_lsx_load_pool_acc(buffer + c, tail);
++    for (size_t k = 0; k < m; k++) {
++      acc = __lsx_vadd_w(acc, pytorch_qnnp_lsx_load_u8(input + k * input_stride + c, tail));
++    }
++    if (output != NULL) {
++      pytorch_qnnp_lsx_store_pool(acc, tail, output + c, params);
++    } else {
++      pytorch_qnnp_lsx_store_pool_acc(acc, tail, buffer + c);
++    }
++  }
++}
++
++void pytorch_q8gavgpool_ukernel_up8xm__lsx(
++    size_t m, size_t n, const uint8_t* input, size_t input_stride,
++    const uint8_t* zero, uint8_t* output,
++    const union pytorch_qnnp_avgpool_quantization_params params[RESTRICT_STATIC 1]) {
++  assert(m >= 1 && n < 8);
++  (void)zero;
++  gavgpool_pass(m, n, input, input_stride, NULL, output, true, params);
++}
++
++void pytorch_q8gavgpool_ukernel_up8x7__lsx(
++    size_t m, size_t n, const uint8_t* input, size_t input_stride,
++    const uint8_t* zero, uint8_t* output,
++    const union pytorch_qnnp_avgpool_quantization_params params[RESTRICT_STATIC 1]) {
++  assert(m >= 1 && m <= 7 && n >= 8);
++  (void)zero;
++  gavgpool_pass(m, n, input, input_stride, NULL, output, true, params);
++}
++
++void pytorch_q8gavgpool_ukernel_mp8x7p7q__lsx(
++    size_t m, size_t n, const uint8_t* input, size_t input_stride,
++    const uint8_t* zero, int32_t* buffer, uint8_t* output,
++    const union pytorch_qnnp_avgpool_quantization_params params[RESTRICT_STATIC 1]) {
++  assert(m > 7 && n >= 8);
++  (void)zero;
++  gavgpool_pass(7, n, input, input_stride, buffer, NULL, true, params);
++  input += 7 * input_stride;
++  m -= 7;
++  while (m > 7) {
++    gavgpool_pass(7, n, input, input_stride, buffer, NULL, false, params);
++    input += 7 * input_stride;
++    m -= 7;
++  }
++  gavgpool_pass(m, n, input, input_stride, buffer, output, false, params);
++}
+diff --git a/aten/src/ATen/native/quantized/cpu/qnnpack/src/q8gemm/lasx.c b/aten/src/ATen/native/quantized/cpu/qnnpack/src/q8gemm/lasx.c
+new file mode 100644
+index 0000000..6598323
+--- /dev/null
++++ b/aten/src/ATen/native/quantized/cpu/qnnpack/src/q8gemm/lasx.c
+@@ -0,0 +1,73 @@
++/*
++ * Copyright (c) Facebook, Inc. and its affiliates.
++ * All rights reserved.
++ *
++ * This source code is licensed under the BSD-style license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++#include <assert.h>
++#include <qnnpack/q8gemm.h>
++#include <qnnpack/conv-lasx.h>
++
++void pytorch_q8gemm_ukernel_4x8__lasx(
++    size_t mr, size_t nr, size_t k, const uint8_t* restrict a,
++    size_t a_stride, const void* restrict weights, uint8_t* restrict c,
++    size_t c_stride, size_t output_channel_index,
++    const union pytorch_qnnp_conv_quantization_params params[RESTRICT_STATIC 1]) {
++  assert(mr <= 4 && nr <= 8);
++#if PYTORCH_QNNPACK_RUNTIME_QUANTIZATION
++  const int32_t input_zp = params->scalar.input_zero_point;
++#else
++  const int32_t input_zp = 0;
++#endif
++  const uint8_t* w = (const uint8_t*)weights + 8 * sizeof(int32_t);
++  for (size_t j = 0; j < nr; j += 8) {
++    const size_t tail = nr - j < 8 ? nr - j : 8;
++    const size_t channel = output_channel_index + j;
++    const __m256i kernel_zp = pytorch_qnnp_lasx_load_u8(params->scalar.kernel_zero_points + channel, tail);
++    const __m256i bias = pytorch_qnnp_lasx_load_pool_acc((const int32_t*)weights + j, tail);
++    __m256i acc[4] = {bias, bias, bias, bias};
++    for (size_t p = 0; p < k; p++) {
++      const __m256i b = __lasx_xvsub_w(pytorch_qnnp_lasx_load_u8(w + p * 8 + j, tail), kernel_zp);
++      for (size_t i = 0; i < mr; i++) {
++        acc[i] = __lasx_xvmadd_w(acc[i], b, __lasx_xvreplgr2vr_w((int32_t)a[i * a_stride + p] - input_zp));
++      }
++    }
++    for (size_t i = 0; i < mr; i++) {
++      pytorch_qnnp_lasx_requantize_conv(acc[i], tail, c + i * c_stride + j,
++          params->scalar.requantization_scales + channel, params);
++    }
++  }
++}
++
++void pytorch_q8gemm_dq_ukernel_4x8__lasx(
++    size_t mr, size_t nr, size_t k, const uint8_t* restrict a,
++    size_t a_stride, const void* restrict weights, const float* restrict b,
++    float* restrict c, size_t c_stride, size_t output_channel_index,
++    const struct pytorch_qnnp_conv_dynamic_quantization_params params[RESTRICT_STATIC 1]) {
++  assert(mr <= 4 && nr <= 8);
++  const uint8_t* w = (const uint8_t*)weights + 8 * sizeof(int32_t);
++  for (size_t j = 0; j < nr; j += 8) {
++    const size_t tail = nr - j < 8 ? nr - j : 8;
++    const size_t channel = output_channel_index + j;
++    const __m256i kernel_zp = pytorch_qnnp_lasx_load_u8(params->kernel_zero_points + channel, tail);
++    const __m256i zero = __lasx_xvreplgr2vr_w(0);
++    __m256i acc[4] = {zero, zero, zero, zero};
++    for (size_t p = 0; p < k; p++) {
++      const __m256i weight = __lasx_xvsub_w(pytorch_qnnp_lasx_load_u8(w + p * 8 + j, tail), kernel_zp);
++      for (size_t i = 0; i < mr; i++) {
++        acc[i] = __lasx_xvmadd_w(acc[i], weight,
++            __lasx_xvreplgr2vr_w((int32_t)a[i * a_stride + p] - params->input_zero_point));
++      }
++    }
++    const __m256 scale = pytorch_qnnp_lasx_load_f32(params->multipliers + channel, tail);
++    const __m256 bias = pytorch_qnnp_lasx_load_f32(b + j, tail);
++    for (size_t i = 0; i < mr; i++) {
++      const __m256 out = __lasx_xvfadd_s(__lasx_xvfmul_s(__lasx_xvffint_s_w(acc[i]), scale), bias);
++      float values[8];
++      __lasx_xvst((__m256i)out, values, 0);
++      memcpy(c + i * c_stride + j, values, tail * sizeof(float));
++    }
++  }
++}
+diff --git a/aten/src/ATen/native/quantized/cpu/qnnpack/src/q8gemm/lsx.c b/aten/src/ATen/native/quantized/cpu/qnnpack/src/q8gemm/lsx.c
+new file mode 100644
+index 0000000..eed4c61
+--- /dev/null
++++ b/aten/src/ATen/native/quantized/cpu/qnnpack/src/q8gemm/lsx.c
+@@ -0,0 +1,73 @@
++/*
++ * Copyright (c) Facebook, Inc. and its affiliates.
++ * All rights reserved.
++ *
++ * This source code is licensed under the BSD-style license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++#include <assert.h>
++#include <qnnpack/q8gemm.h>
++#include <qnnpack/conv-lsx.h>
++
++void pytorch_q8gemm_ukernel_4x8__lsx(
++    size_t mr, size_t nr, size_t k, const uint8_t* restrict a,
++    size_t a_stride, const void* restrict weights, uint8_t* restrict c,
++    size_t c_stride, size_t output_channel_index,
++    const union pytorch_qnnp_conv_quantization_params params[RESTRICT_STATIC 1]) {
++  assert(mr <= 4 && nr <= 8);
++#if PYTORCH_QNNPACK_RUNTIME_QUANTIZATION
++  const int32_t input_zp = params->scalar.input_zero_point;
++#else
++  const int32_t input_zp = 0;
++#endif
++  const uint8_t* w = (const uint8_t*)weights + 8 * sizeof(int32_t);
++  for (size_t j = 0; j < nr; j += 4) {
++    const size_t tail = nr - j < 4 ? nr - j : 4;
++    const size_t channel = output_channel_index + j;
++    const __m128i kernel_zp = pytorch_qnnp_lsx_load_u8(params->scalar.kernel_zero_points + channel, tail);
++    const __m128i bias = pytorch_qnnp_lsx_load_pool_acc((const int32_t*)weights + j, tail);
++    __m128i acc[4] = {bias, bias, bias, bias};
++    for (size_t p = 0; p < k; p++) {
++      const __m128i b = __lsx_vsub_w(pytorch_qnnp_lsx_load_u8(w + p * 8 + j, tail), kernel_zp);
++      for (size_t i = 0; i < mr; i++) {
++        acc[i] = __lsx_vmadd_w(acc[i], b, __lsx_vreplgr2vr_w((int32_t)a[i * a_stride + p] - input_zp));
++      }
++    }
++    for (size_t i = 0; i < mr; i++) {
++      pytorch_qnnp_lsx_requantize_conv(acc[i], tail, c + i * c_stride + j,
++          params->scalar.requantization_scales + channel, params);
++    }
++  }
++}
++
++void pytorch_q8gemm_dq_ukernel_4x8__lsx(
++    size_t mr, size_t nr, size_t k, const uint8_t* restrict a,
++    size_t a_stride, const void* restrict weights, const float* restrict b,
++    float* restrict c, size_t c_stride, size_t output_channel_index,
++    const struct pytorch_qnnp_conv_dynamic_quantization_params params[RESTRICT_STATIC 1]) {
++  assert(mr <= 4 && nr <= 8);
++  const uint8_t* w = (const uint8_t*)weights + 8 * sizeof(int32_t);
++  for (size_t j = 0; j < nr; j += 4) {
++    const size_t tail = nr - j < 4 ? nr - j : 4;
++    const size_t channel = output_channel_index + j;
++    const __m128i kernel_zp = pytorch_qnnp_lsx_load_u8(params->kernel_zero_points + channel, tail);
++    const __m128i zero = __lsx_vreplgr2vr_w(0);
++    __m128i acc[4] = {zero, zero, zero, zero};
++    for (size_t p = 0; p < k; p++) {
++      const __m128i weight = __lsx_vsub_w(pytorch_qnnp_lsx_load_u8(w + p * 8 + j, tail), kernel_zp);
++      for (size_t i = 0; i < mr; i++) {
++        acc[i] = __lsx_vmadd_w(acc[i], weight,
++            __lsx_vreplgr2vr_w((int32_t)a[i * a_stride + p] - params->input_zero_point));
++      }
++    }
++    const __m128 scale = pytorch_qnnp_lsx_load_f32(params->multipliers + channel, tail);
++    const __m128 bias = pytorch_qnnp_lsx_load_f32(b + j, tail);
++    for (size_t i = 0; i < mr; i++) {
++      const __m128 out = __lsx_vfadd_s(__lsx_vfmul_s(__lsx_vffint_s_w(acc[i]), scale), bias);
++      float values[4];
++      __lsx_vst((__m128i)out, values, 0);
++      memcpy(c + i * c_stride + j, values, tail * sizeof(float));
++    }
++  }
++}
+diff --git a/aten/src/ATen/native/quantized/cpu/qnnpack/src/q8gemm_sparse/lasx.c b/aten/src/ATen/native/quantized/cpu/qnnpack/src/q8gemm_sparse/lasx.c
+new file mode 100644
+index 0000000..ed64ea3
+--- /dev/null
++++ b/aten/src/ATen/native/quantized/cpu/qnnpack/src/q8gemm_sparse/lasx.c
+@@ -0,0 +1,213 @@
++/*
++ * Copyright (c) Facebook, Inc. and its affiliates.
++ * All rights reserved.
++ *
++ * This source code is licensed under the BSD-style license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++#include <assert.h>
++#include <qnnpack/q8gemm_sparse.h>
++#include <qnnpack/pooling-lasx.h>
++
++void pytorch_q8gemm_sparse_packA_ukernel_8x4__lasx(
++    size_t mr, size_t k, const uint8_t* a, size_t a_stride, uint8_t* packed) {
++  assert(mr <= 8);
++  static const uint8_t shuffle[32] = {
++    0, 4, 8, 12, 1, 5, 9, 13, 2, 6, 10, 14, 3, 7, 11, 15, 0, 4, 8, 12, 1, 5, 9, 13, 2, 6, 10, 14, 3, 7, 11, 15
++  };
++  const __m256i mask = __lasx_xvld(shuffle, 0);
++  for (size_t p = 0; p < k; p += 4) {
++    const size_t tail = k - p < 4 ? k - p : 4;
++    uint8_t tile[32] = {0};
++    for (size_t i = 0; i < mr; i++) {
++      memcpy(tile + 4 * i, a + i * a_stride + p, tail);
++    }
++    const __m256i rows = __lasx_xvld(tile, 0);
++    const __m256i transposed = __lasx_xvshuf_b(rows, rows, mask);
++    uint8_t lanes[32];
++    __lasx_xvst(transposed, lanes, 0);
++    for (size_t c = 0; c < 4; c++) {
++      memcpy(packed + c * 8, lanes + c * 4, 4);
++      memcpy(packed + c * 8 + 4, lanes + 16 + c * 4, 4);
++    }
++    packed += 32;
++  }
++}
++
++void pytorch_q8gemm_dq_sparse_1x4_ukernel_8x4_packedA_w32__lasx(
++    size_t mr, size_t nr, const uint8_t* a_packed, const uint8_t* packed_w,
++    const uint32_t* row_ptr, const uint32_t* block_ids, const float* b,
++    float* c, size_t c_stride, size_t output_channel_index,
++    const struct pytorch_qnnp_conv_dynamic_quantization_params params[RESTRICT_STATIC 1]) {
++  assert(mr <= 8 && nr <= 4);
++  const __m256i input_zp = __lasx_xvreplgr2vr_w(params->input_zero_point);
++  for (size_t j = 0; j < nr; j++) {
++    const int32_t weight_zp = params->kernel_zero_points[output_channel_index + j];
++    const __m256 scale = pytorch_qnnp_lasx_broadcast_f32(params->multipliers[output_channel_index + j]);
++    const __m256 bias = pytorch_qnnp_lasx_broadcast_f32(b[j]);
++    for (size_t i = 0; i < mr; i += 8) {
++      const size_t tail = mr - i < 8 ? mr - i : 8;
++      __m256i acc = __lasx_xvreplgr2vr_w(0);
++      for (size_t block = row_ptr[j]; block < row_ptr[j + 1]; block++) {
++        const uint8_t* activation = a_packed + (size_t)block_ids[block] * 32 + i;
++        const uint8_t* weight = packed_w + block * 4;
++        for (size_t k = 0; k < 4; k++) {
++          const __m256i av = __lasx_xvsub_w(pytorch_qnnp_lasx_load_u8(activation + k * 8, tail), input_zp);
++          acc = __lasx_xvmadd_w(acc, av, __lasx_xvreplgr2vr_w((int32_t)weight[k] - weight_zp));
++        }
++      }
++      const __m256 result = __lasx_xvfadd_s(__lasx_xvfmul_s(__lasx_xvffint_s_w(acc), scale), bias);
++      float lanes[8];
++      __lasx_xvst((__m256i)result, lanes, 0);
++      for (size_t r = 0; r < tail; r++) c[(i + r) * c_stride + j] = lanes[r];
++    }
++  }
++}
++
++void pytorch_q8gemm_dq_sparse_1x4_ukernel_8x4_packedA_w16__lasx(
++    size_t mr, size_t nr, const uint8_t* a_packed, const uint8_t* packed_w,
++    const uint16_t* row_ptr, const uint16_t* block_ids, const float* b,
++    float* c, size_t c_stride, size_t output_channel_index,
++    const struct pytorch_qnnp_conv_dynamic_quantization_params params[RESTRICT_STATIC 1]) {
++  assert(mr <= 8 && nr <= 4);
++  const __m256i input_zp = __lasx_xvreplgr2vr_w(params->input_zero_point);
++  for (size_t j = 0; j < nr; j++) {
++    const int32_t weight_zp = params->kernel_zero_points[output_channel_index + j];
++    const __m256 scale = pytorch_qnnp_lasx_broadcast_f32(params->multipliers[output_channel_index + j]);
++    const __m256 bias = pytorch_qnnp_lasx_broadcast_f32(b[j]);
++    for (size_t i = 0; i < mr; i += 8) {
++      const size_t tail = mr - i < 8 ? mr - i : 8;
++      __m256i acc = __lasx_xvreplgr2vr_w(0);
++      for (size_t block = row_ptr[j]; block < row_ptr[j + 1]; block++) {
++        const uint8_t* activation = a_packed + (size_t)block_ids[block] * 32 + i;
++        const uint8_t* weight = packed_w + block * 4;
++        for (size_t k = 0; k < 4; k++) {
++          const __m256i av = __lasx_xvsub_w(pytorch_qnnp_lasx_load_u8(activation + k * 8, tail), input_zp);
++          acc = __lasx_xvmadd_w(acc, av, __lasx_xvreplgr2vr_w((int32_t)weight[k] - weight_zp));
++        }
++      }
++      const __m256 result = __lasx_xvfadd_s(__lasx_xvfmul_s(__lasx_xvffint_s_w(acc), scale), bias);
++      float lanes[8];
++      __lasx_xvst((__m256i)result, lanes, 0);
++      for (size_t r = 0; r < tail; r++) c[(i + r) * c_stride + j] = lanes[r];
++    }
++  }
++}
++
++void pytorch_q8gemm_dq_sparse_1x4_ukernel_8x4_packedA_w8__lasx(
++    size_t mr, size_t nr, const uint8_t* a_packed, const uint8_t* packed_w,
++    const uint8_t* row_ptr, const uint8_t* block_ids, const float* b,
++    float* c, size_t c_stride, size_t output_channel_index,
++    const struct pytorch_qnnp_conv_dynamic_quantization_params params[RESTRICT_STATIC 1]) {
++  assert(mr <= 8 && nr <= 4);
++  const __m256i input_zp = __lasx_xvreplgr2vr_w(params->input_zero_point);
++  for (size_t j = 0; j < nr; j++) {
++    const int32_t weight_zp = params->kernel_zero_points[output_channel_index + j];
++    const __m256 scale = pytorch_qnnp_lasx_broadcast_f32(params->multipliers[output_channel_index + j]);
++    const __m256 bias = pytorch_qnnp_lasx_broadcast_f32(b[j]);
++    for (size_t i = 0; i < mr; i += 8) {
++      const size_t tail = mr - i < 8 ? mr - i : 8;
++      __m256i acc = __lasx_xvreplgr2vr_w(0);
++      for (size_t block = row_ptr[j]; block < row_ptr[j + 1]; block++) {
++        const uint8_t* activation = a_packed + (size_t)block_ids[block] * 32 + i;
++        const uint8_t* weight = packed_w + block * 4;
++        for (size_t k = 0; k < 4; k++) {
++          const __m256i av = __lasx_xvsub_w(pytorch_qnnp_lasx_load_u8(activation + k * 8, tail), input_zp);
++          acc = __lasx_xvmadd_w(acc, av, __lasx_xvreplgr2vr_w((int32_t)weight[k] - weight_zp));
++        }
++      }
++      const __m256 result = __lasx_xvfadd_s(__lasx_xvfmul_s(__lasx_xvffint_s_w(acc), scale), bias);
++      float lanes[8];
++      __lasx_xvst((__m256i)result, lanes, 0);
++      for (size_t r = 0; r < tail; r++) c[(i + r) * c_stride + j] = lanes[r];
++    }
++  }
++}
++
++void pytorch_q8gemm_dq_sparse_8x1_ukernel_8x8_packedA_w32__lasx(
++    size_t mr, size_t nr, const uint8_t* a_packed, const uint8_t* packed_w,
++    const uint32_t* row_ptr, const uint32_t* block_ids, const float* b,
++    float* c, size_t c_stride, size_t output_channel_index,
++    const struct pytorch_qnnp_conv_dynamic_quantization_params params[RESTRICT_STATIC 1]) {
++  assert(mr <= 8 && nr <= 8);
++  const __m256i input_zp = __lasx_xvreplgr2vr_w(params->input_zero_point);
++  for (size_t j = 0; j < nr; j++) {
++    const int32_t weight_zp = params->kernel_zero_points[output_channel_index + j];
++    const __m256 scale = pytorch_qnnp_lasx_broadcast_f32(params->multipliers[output_channel_index + j]);
++    const __m256 bias = pytorch_qnnp_lasx_broadcast_f32(b[j]);
++    for (size_t i = 0; i < mr; i += 8) {
++      const size_t tail = mr - i < 8 ? mr - i : 8;
++      __m256i acc = __lasx_xvreplgr2vr_w(0);
++      for (size_t block = row_ptr[0]; block < row_ptr[1]; block++) {
++        const size_t k = block_ids[block];
++        const uint8_t* activation = a_packed + (k / 4) * 32 + (k % 4) * 8 + i;
++        const int32_t weight = (int32_t)packed_w[block * 8 + j] - weight_zp;
++        const __m256i av = __lasx_xvsub_w(pytorch_qnnp_lasx_load_u8(activation, tail), input_zp);
++        acc = __lasx_xvmadd_w(acc, av, __lasx_xvreplgr2vr_w(weight));
++      }
++      const __m256 result = __lasx_xvfadd_s(__lasx_xvfmul_s(__lasx_xvffint_s_w(acc), scale), bias);
++      float lanes[8];
++      __lasx_xvst((__m256i)result, lanes, 0);
++      for (size_t r = 0; r < tail; r++) c[(i + r) * c_stride + j] = lanes[r];
++    }
++  }
++}
++
++void pytorch_q8gemm_dq_sparse_8x1_ukernel_8x8_packedA_w16__lasx(
++    size_t mr, size_t nr, const uint8_t* a_packed, const uint8_t* packed_w,
++    const uint16_t* row_ptr, const uint16_t* block_ids, const float* b,
++    float* c, size_t c_stride, size_t output_channel_index,
++    const struct pytorch_qnnp_conv_dynamic_quantization_params params[RESTRICT_STATIC 1]) {
++  assert(mr <= 8 && nr <= 8);
++  const __m256i input_zp = __lasx_xvreplgr2vr_w(params->input_zero_point);
++  for (size_t j = 0; j < nr; j++) {
++    const int32_t weight_zp = params->kernel_zero_points[output_channel_index + j];
++    const __m256 scale = pytorch_qnnp_lasx_broadcast_f32(params->multipliers[output_channel_index + j]);
++    const __m256 bias = pytorch_qnnp_lasx_broadcast_f32(b[j]);
++    for (size_t i = 0; i < mr; i += 8) {
++      const size_t tail = mr - i < 8 ? mr - i : 8;
++      __m256i acc = __lasx_xvreplgr2vr_w(0);
++      for (size_t block = row_ptr[0]; block < row_ptr[1]; block++) {
++        const size_t k = block_ids[block];
++        const uint8_t* activation = a_packed + (k / 4) * 32 + (k % 4) * 8 + i;
++        const int32_t weight = (int32_t)packed_w[block * 8 + j] - weight_zp;
++        const __m256i av = __lasx_xvsub_w(pytorch_qnnp_lasx_load_u8(activation, tail), input_zp);
++        acc = __lasx_xvmadd_w(acc, av, __lasx_xvreplgr2vr_w(weight));
++      }
++      const __m256 result = __lasx_xvfadd_s(__lasx_xvfmul_s(__lasx_xvffint_s_w(acc), scale), bias);
++      float lanes[8];
++      __lasx_xvst((__m256i)result, lanes, 0);
++      for (size_t r = 0; r < tail; r++) c[(i + r) * c_stride + j] = lanes[r];
++    }
++  }
++}
++
++void pytorch_q8gemm_dq_sparse_8x1_ukernel_8x8_packedA_w8__lasx(
++    size_t mr, size_t nr, const uint8_t* a_packed, const uint8_t* packed_w,
++    const uint8_t* row_ptr, const uint8_t* block_ids, const float* b,
++    float* c, size_t c_stride, size_t output_channel_index,
++    const struct pytorch_qnnp_conv_dynamic_quantization_params params[RESTRICT_STATIC 1]) {
++  assert(mr <= 8 && nr <= 8);
++  const __m256i input_zp = __lasx_xvreplgr2vr_w(params->input_zero_point);
++  for (size_t j = 0; j < nr; j++) {
++    const int32_t weight_zp = params->kernel_zero_points[output_channel_index + j];
++    const __m256 scale = pytorch_qnnp_lasx_broadcast_f32(params->multipliers[output_channel_index + j]);
++    const __m256 bias = pytorch_qnnp_lasx_broadcast_f32(b[j]);
++    for (size_t i = 0; i < mr; i += 8) {
++      const size_t tail = mr - i < 8 ? mr - i : 8;
++      __m256i acc = __lasx_xvreplgr2vr_w(0);
++      for (size_t block = row_ptr[0]; block < row_ptr[1]; block++) {
++        const size_t k = block_ids[block];
++        const uint8_t* activation = a_packed + (k / 4) * 32 + (k % 4) * 8 + i;
++        const int32_t weight = (int32_t)packed_w[block * 8 + j] - weight_zp;
++        const __m256i av = __lasx_xvsub_w(pytorch_qnnp_lasx_load_u8(activation, tail), input_zp);
++        acc = __lasx_xvmadd_w(acc, av, __lasx_xvreplgr2vr_w(weight));
++      }
++      const __m256 result = __lasx_xvfadd_s(__lasx_xvfmul_s(__lasx_xvffint_s_w(acc), scale), bias);
++      float lanes[8];
++      __lasx_xvst((__m256i)result, lanes, 0);
++      for (size_t r = 0; r < tail; r++) c[(i + r) * c_stride + j] = lanes[r];
++    }
++  }
++}
+diff --git a/aten/src/ATen/native/quantized/cpu/qnnpack/src/q8gemm_sparse/lsx.c b/aten/src/ATen/native/quantized/cpu/qnnpack/src/q8gemm_sparse/lsx.c
+new file mode 100644
+index 0000000..000d0e6
+--- /dev/null
++++ b/aten/src/ATen/native/quantized/cpu/qnnpack/src/q8gemm_sparse/lsx.c
+@@ -0,0 +1,211 @@
++/*
++ * Copyright (c) Facebook, Inc. and its affiliates.
++ * All rights reserved.
++ *
++ * This source code is licensed under the BSD-style license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++#include <assert.h>
++#include <qnnpack/q8gemm_sparse.h>
++#include <qnnpack/pooling-lsx.h>
++
++void pytorch_q8gemm_sparse_packA_ukernel_8x4__lsx(
++    size_t mr, size_t k, const uint8_t* a, size_t a_stride, uint8_t* packed) {
++  assert(mr <= 8);
++  static const uint8_t shuffle[16] = {
++    0, 4, 8, 12, 1, 5, 9, 13, 2, 6, 10, 14, 3, 7, 11, 15
++  };
++  const __m128i mask = __lsx_vld(shuffle, 0);
++  for (size_t p = 0; p < k; p += 4) {
++    const size_t tail = k - p < 4 ? k - p : 4;
++    uint8_t tile[32] = {0};
++    for (size_t i = 0; i < mr; i++) {
++      memcpy(tile + 4 * i, a + i * a_stride + p, tail);
++    }
++    const __m128i lo = __lsx_vld(tile, 0);
++    const __m128i hi = __lsx_vld(tile, 16);
++    const __m128i t0 = __lsx_vshuf_b(lo, lo, mask);
++    const __m128i t1 = __lsx_vshuf_b(hi, hi, mask);
++    __lsx_vst(__lsx_vilvl_w(t1, t0), packed, 0);
++    __lsx_vst(__lsx_vilvh_w(t1, t0), packed, 16);
++    packed += 32;
++  }
++}
++
++void pytorch_q8gemm_dq_sparse_1x4_ukernel_8x4_packedA_w32__lsx(
++    size_t mr, size_t nr, const uint8_t* a_packed, const uint8_t* packed_w,
++    const uint32_t* row_ptr, const uint32_t* block_ids, const float* b,
++    float* c, size_t c_stride, size_t output_channel_index,
++    const struct pytorch_qnnp_conv_dynamic_quantization_params params[RESTRICT_STATIC 1]) {
++  assert(mr <= 8 && nr <= 4);
++  const __m128i input_zp = __lsx_vreplgr2vr_w(params->input_zero_point);
++  for (size_t j = 0; j < nr; j++) {
++    const int32_t weight_zp = params->kernel_zero_points[output_channel_index + j];
++    const __m128 scale = pytorch_qnnp_lsx_broadcast_f32(params->multipliers[output_channel_index + j]);
++    const __m128 bias = pytorch_qnnp_lsx_broadcast_f32(b[j]);
++    for (size_t i = 0; i < mr; i += 4) {
++      const size_t tail = mr - i < 4 ? mr - i : 4;
++      __m128i acc = __lsx_vreplgr2vr_w(0);
++      for (size_t block = row_ptr[j]; block < row_ptr[j + 1]; block++) {
++        const uint8_t* activation = a_packed + (size_t)block_ids[block] * 32 + i;
++        const uint8_t* weight = packed_w + block * 4;
++        for (size_t k = 0; k < 4; k++) {
++          const __m128i av = __lsx_vsub_w(pytorch_qnnp_lsx_load_u8(activation + k * 8, tail), input_zp);
++          acc = __lsx_vmadd_w(acc, av, __lsx_vreplgr2vr_w((int32_t)weight[k] - weight_zp));
++        }
++      }
++      const __m128 result = __lsx_vfadd_s(__lsx_vfmul_s(__lsx_vffint_s_w(acc), scale), bias);
++      float lanes[4];
++      __lsx_vst((__m128i)result, lanes, 0);
++      for (size_t r = 0; r < tail; r++) c[(i + r) * c_stride + j] = lanes[r];
++    }
++  }
++}
++
++void pytorch_q8gemm_dq_sparse_1x4_ukernel_8x4_packedA_w16__lsx(
++    size_t mr, size_t nr, const uint8_t* a_packed, const uint8_t* packed_w,
++    const uint16_t* row_ptr, const uint16_t* block_ids, const float* b,
++    float* c, size_t c_stride, size_t output_channel_index,
++    const struct pytorch_qnnp_conv_dynamic_quantization_params params[RESTRICT_STATIC 1]) {
++  assert(mr <= 8 && nr <= 4);
++  const __m128i input_zp = __lsx_vreplgr2vr_w(params->input_zero_point);
++  for (size_t j = 0; j < nr; j++) {
++    const int32_t weight_zp = params->kernel_zero_points[output_channel_index + j];
++    const __m128 scale = pytorch_qnnp_lsx_broadcast_f32(params->multipliers[output_channel_index + j]);
++    const __m128 bias = pytorch_qnnp_lsx_broadcast_f32(b[j]);
++    for (size_t i = 0; i < mr; i += 4) {
++      const size_t tail = mr - i < 4 ? mr - i : 4;
++      __m128i acc = __lsx_vreplgr2vr_w(0);
++      for (size_t block = row_ptr[j]; block < row_ptr[j + 1]; block++) {
++        const uint8_t* activation = a_packed + (size_t)block_ids[block] * 32 + i;
++        const uint8_t* weight = packed_w + block * 4;
++        for (size_t k = 0; k < 4; k++) {
++          const __m128i av = __lsx_vsub_w(pytorch_qnnp_lsx_load_u8(activation + k * 8, tail), input_zp);
++          acc = __lsx_vmadd_w(acc, av, __lsx_vreplgr2vr_w((int32_t)weight[k] - weight_zp));
++        }
++      }
++      const __m128 result = __lsx_vfadd_s(__lsx_vfmul_s(__lsx_vffint_s_w(acc), scale), bias);
++      float lanes[4];
++      __lsx_vst((__m128i)result, lanes, 0);
++      for (size_t r = 0; r < tail; r++) c[(i + r) * c_stride + j] = lanes[r];
++    }
++  }
++}
++
++void pytorch_q8gemm_dq_sparse_1x4_ukernel_8x4_packedA_w8__lsx(
++    size_t mr, size_t nr, const uint8_t* a_packed, const uint8_t* packed_w,
++    const uint8_t* row_ptr, const uint8_t* block_ids, const float* b,
++    float* c, size_t c_stride, size_t output_channel_index,
++    const struct pytorch_qnnp_conv_dynamic_quantization_params params[RESTRICT_STATIC 1]) {
++  assert(mr <= 8 && nr <= 4);
++  const __m128i input_zp = __lsx_vreplgr2vr_w(params->input_zero_point);
++  for (size_t j = 0; j < nr; j++) {
++    const int32_t weight_zp = params->kernel_zero_points[output_channel_index + j];
++    const __m128 scale = pytorch_qnnp_lsx_broadcast_f32(params->multipliers[output_channel_index + j]);
++    const __m128 bias = pytorch_qnnp_lsx_broadcast_f32(b[j]);
++    for (size_t i = 0; i < mr; i += 4) {
++      const size_t tail = mr - i < 4 ? mr - i : 4;
++      __m128i acc = __lsx_vreplgr2vr_w(0);
++      for (size_t block = row_ptr[j]; block < row_ptr[j + 1]; block++) {
++        const uint8_t* activation = a_packed + (size_t)block_ids[block] * 32 + i;
++        const uint8_t* weight = packed_w + block * 4;
++        for (size_t k = 0; k < 4; k++) {
++          const __m128i av = __lsx_vsub_w(pytorch_qnnp_lsx_load_u8(activation + k * 8, tail), input_zp);
++          acc = __lsx_vmadd_w(acc, av, __lsx_vreplgr2vr_w((int32_t)weight[k] - weight_zp));
++        }
++      }
++      const __m128 result = __lsx_vfadd_s(__lsx_vfmul_s(__lsx_vffint_s_w(acc), scale), bias);
++      float lanes[4];
++      __lsx_vst((__m128i)result, lanes, 0);
++      for (size_t r = 0; r < tail; r++) c[(i + r) * c_stride + j] = lanes[r];
++    }
++  }
++}
++
++void pytorch_q8gemm_dq_sparse_8x1_ukernel_8x8_packedA_w32__lsx(
++    size_t mr, size_t nr, const uint8_t* a_packed, const uint8_t* packed_w,
++    const uint32_t* row_ptr, const uint32_t* block_ids, const float* b,
++    float* c, size_t c_stride, size_t output_channel_index,
++    const struct pytorch_qnnp_conv_dynamic_quantization_params params[RESTRICT_STATIC 1]) {
++  assert(mr <= 8 && nr <= 8);
++  const __m128i input_zp = __lsx_vreplgr2vr_w(params->input_zero_point);
++  for (size_t j = 0; j < nr; j++) {
++    const int32_t weight_zp = params->kernel_zero_points[output_channel_index + j];
++    const __m128 scale = pytorch_qnnp_lsx_broadcast_f32(params->multipliers[output_channel_index + j]);
++    const __m128 bias = pytorch_qnnp_lsx_broadcast_f32(b[j]);
++    for (size_t i = 0; i < mr; i += 4) {
++      const size_t tail = mr - i < 4 ? mr - i : 4;
++      __m128i acc = __lsx_vreplgr2vr_w(0);
++      for (size_t block = row_ptr[0]; block < row_ptr[1]; block++) {
++        const size_t k = block_ids[block];
++        const uint8_t* activation = a_packed + (k / 4) * 32 + (k % 4) * 8 + i;
++        const int32_t weight = (int32_t)packed_w[block * 8 + j] - weight_zp;
++        const __m128i av = __lsx_vsub_w(pytorch_qnnp_lsx_load_u8(activation, tail), input_zp);
++        acc = __lsx_vmadd_w(acc, av, __lsx_vreplgr2vr_w(weight));
++      }
++      const __m128 result = __lsx_vfadd_s(__lsx_vfmul_s(__lsx_vffint_s_w(acc), scale), bias);
++      float lanes[4];
++      __lsx_vst((__m128i)result, lanes, 0);
++      for (size_t r = 0; r < tail; r++) c[(i + r) * c_stride + j] = lanes[r];
++    }
++  }
++}
++
++void pytorch_q8gemm_dq_sparse_8x1_ukernel_8x8_packedA_w16__lsx(
++    size_t mr, size_t nr, const uint8_t* a_packed, const uint8_t* packed_w,
++    const uint16_t* row_ptr, const uint16_t* block_ids, const float* b,
++    float* c, size_t c_stride, size_t output_channel_index,
++    const struct pytorch_qnnp_conv_dynamic_quantization_params params[RESTRICT_STATIC 1]) {
++  assert(mr <= 8 && nr <= 8);
++  const __m128i input_zp = __lsx_vreplgr2vr_w(params->input_zero_point);
++  for (size_t j = 0; j < nr; j++) {
++    const int32_t weight_zp = params->kernel_zero_points[output_channel_index + j];
++    const __m128 scale = pytorch_qnnp_lsx_broadcast_f32(params->multipliers[output_channel_index + j]);
++    const __m128 bias = pytorch_qnnp_lsx_broadcast_f32(b[j]);
++    for (size_t i = 0; i < mr; i += 4) {
++      const size_t tail = mr - i < 4 ? mr - i : 4;
++      __m128i acc = __lsx_vreplgr2vr_w(0);
++      for (size_t block = row_ptr[0]; block < row_ptr[1]; block++) {
++        const size_t k = block_ids[block];
++        const uint8_t* activation = a_packed + (k / 4) * 32 + (k % 4) * 8 + i;
++        const int32_t weight = (int32_t)packed_w[block * 8 + j] - weight_zp;
++        const __m128i av = __lsx_vsub_w(pytorch_qnnp_lsx_load_u8(activation, tail), input_zp);
++        acc = __lsx_vmadd_w(acc, av, __lsx_vreplgr2vr_w(weight));
++      }
++      const __m128 result = __lsx_vfadd_s(__lsx_vfmul_s(__lsx_vffint_s_w(acc), scale), bias);
++      float lanes[4];
++      __lsx_vst((__m128i)result, lanes, 0);
++      for (size_t r = 0; r < tail; r++) c[(i + r) * c_stride + j] = lanes[r];
++    }
++  }
++}
++
++void pytorch_q8gemm_dq_sparse_8x1_ukernel_8x8_packedA_w8__lsx(
++    size_t mr, size_t nr, const uint8_t* a_packed, const uint8_t* packed_w,
++    const uint8_t* row_ptr, const uint8_t* block_ids, const float* b,
++    float* c, size_t c_stride, size_t output_channel_index,
++    const struct pytorch_qnnp_conv_dynamic_quantization_params params[RESTRICT_STATIC 1]) {
++  assert(mr <= 8 && nr <= 8);
++  const __m128i input_zp = __lsx_vreplgr2vr_w(params->input_zero_point);
++  for (size_t j = 0; j < nr; j++) {
++    const int32_t weight_zp = params->kernel_zero_points[output_channel_index + j];
++    const __m128 scale = pytorch_qnnp_lsx_broadcast_f32(params->multipliers[output_channel_index + j]);
++    const __m128 bias = pytorch_qnnp_lsx_broadcast_f32(b[j]);
++    for (size_t i = 0; i < mr; i += 4) {
++      const size_t tail = mr - i < 4 ? mr - i : 4;
++      __m128i acc = __lsx_vreplgr2vr_w(0);
++      for (size_t block = row_ptr[0]; block < row_ptr[1]; block++) {
++        const size_t k = block_ids[block];
++        const uint8_t* activation = a_packed + (k / 4) * 32 + (k % 4) * 8 + i;
++        const int32_t weight = (int32_t)packed_w[block * 8 + j] - weight_zp;
++        const __m128i av = __lsx_vsub_w(pytorch_qnnp_lsx_load_u8(activation, tail), input_zp);
++        acc = __lsx_vmadd_w(acc, av, __lsx_vreplgr2vr_w(weight));
++      }
++      const __m128 result = __lsx_vfadd_s(__lsx_vfmul_s(__lsx_vffint_s_w(acc), scale), bias);
++      float lanes[4];
++      __lsx_vst((__m128i)result, lanes, 0);
++      for (size_t r = 0; r < tail; r++) c[(i + r) * c_stride + j] = lanes[r];
++    }
++  }
++}
+diff --git a/aten/src/ATen/native/quantized/cpu/qnnpack/src/q8vadd/lasx.c b/aten/src/ATen/native/quantized/cpu/qnnpack/src/q8vadd/lasx.c
+new file mode 100644
+index 0000000..3b24145
+--- /dev/null
++++ b/aten/src/ATen/native/quantized/cpu/qnnpack/src/q8vadd/lasx.c
+@@ -0,0 +1,53 @@
++/*
++ * Copyright (c) Facebook, Inc. and its affiliates.
++ * All rights reserved.
++ *
++ * This source code is licensed under the BSD-style license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++#include <lasxintrin.h>
++#include <qnnpack/common.h>
++#include <qnnpack/q8vadd.h>
++#include <qnnpack/requantization.h>
++
++void pytorch_q8vadd_ukernel__lasx(
++    size_t n, const uint8_t* a, const uint8_t* b, uint8_t* y,
++    const union pytorch_qnnp_add_quantization_params
++        quantization_params[RESTRICT_STATIC 1]) {
++  const __m256i am = __lasx_xvreplgr2vr_w(quantization_params->scalar.a_multiplier);
++  const __m256i bm = __lasx_xvreplgr2vr_w(quantization_params->scalar.b_multiplier);
++  const __m256i zp = __lasx_xvreplgr2vr_w(quantization_params->scalar.zero_point_product);
++  const __m256i mask = __lasx_xvreplgr2vr_w(quantization_params->scalar.remainder_mask);
++  const __m256i threshold = __lasx_xvreplgr2vr_w(quantization_params->scalar.remainder_threshold);
++  const __m256i shift = __lasx_xvreplgr2vr_w(quantization_params->scalar.shift);
++  const __m256i yz = __lasx_xvreplgr2vr_w(quantization_params->scalar.y_zero_point);
++  const __m256i ymin = __lasx_xvreplgr2vr_w(quantization_params->scalar.y_min);
++  const __m256i ymax = __lasx_xvreplgr2vr_w(quantization_params->scalar.y_max);
++  const __m256i zero = __lasx_xvreplgr2vr_w(0);
++  while (n >= 8) {
++    // Widen the exact input lanes without overreading the byte arrays.
++    uint32_t av[8], bv[8];
++    for (size_t i = 0; i < 8; i++) {
++      av[i] = a[i];
++      bv[i] = b[i];
++    }
++    __m256i acc = __lasx_xvmadd_w(zp, __lasx_xvld(av, 0), am);
++    acc = __lasx_xvmadd_w(acc, __lasx_xvld(bv, 0), bm);
++    const __m256i rem = __lasx_xvadd_w(
++        __lasx_xvand_v(acc, mask), __lasx_xvslt_w(acc, zero));
++    acc = __lasx_xvsub_w(__lasx_xvsra_w(acc, shift), __lasx_xvslt_w(threshold, rem));
++    acc = __lasx_xvadd_w(acc, yz);
++    acc = __lasx_xvmin_w(__lasx_xvmax_w(acc, ymin), ymax);
++    uint32_t result[8];
++    __lasx_xvst(acc, result, 0);
++    for (size_t i = 0; i < 8; i++) y[i] = (uint8_t) result[i];
++    a += 8;
++    b += 8;
++    y += 8;
++    n -= 8;
++  }
++  while (n-- != 0) {
++    *y++ = pytorch_qnnp_add_quantize(*a++, *b++, *quantization_params);
++  }
++}
+diff --git a/aten/src/ATen/native/quantized/cpu/qnnpack/src/q8vadd/lsx.c b/aten/src/ATen/native/quantized/cpu/qnnpack/src/q8vadd/lsx.c
+new file mode 100644
+index 0000000..ba5232a
+--- /dev/null
++++ b/aten/src/ATen/native/quantized/cpu/qnnpack/src/q8vadd/lsx.c
+@@ -0,0 +1,53 @@
++/*
++ * Copyright (c) Facebook, Inc. and its affiliates.
++ * All rights reserved.
++ *
++ * This source code is licensed under the BSD-style license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++#include <lsxintrin.h>
++#include <qnnpack/common.h>
++#include <qnnpack/q8vadd.h>
++#include <qnnpack/requantization.h>
++
++void pytorch_q8vadd_ukernel__lsx(
++    size_t n, const uint8_t* a, const uint8_t* b, uint8_t* y,
++    const union pytorch_qnnp_add_quantization_params
++        quantization_params[RESTRICT_STATIC 1]) {
++  const __m128i am = __lsx_vreplgr2vr_w(quantization_params->scalar.a_multiplier);
++  const __m128i bm = __lsx_vreplgr2vr_w(quantization_params->scalar.b_multiplier);
++  const __m128i zp = __lsx_vreplgr2vr_w(quantization_params->scalar.zero_point_product);
++  const __m128i mask = __lsx_vreplgr2vr_w(quantization_params->scalar.remainder_mask);
++  const __m128i threshold = __lsx_vreplgr2vr_w(quantization_params->scalar.remainder_threshold);
++  const __m128i shift = __lsx_vreplgr2vr_w(quantization_params->scalar.shift);
++  const __m128i yz = __lsx_vreplgr2vr_w(quantization_params->scalar.y_zero_point);
++  const __m128i ymin = __lsx_vreplgr2vr_w(quantization_params->scalar.y_min);
++  const __m128i ymax = __lsx_vreplgr2vr_w(quantization_params->scalar.y_max);
++  const __m128i zero = __lsx_vreplgr2vr_w(0);
++  while (n >= 4) {
++    // Widen the exact input lanes without overreading the byte arrays.
++    uint32_t av[4], bv[4];
++    for (size_t i = 0; i < 4; i++) {
++      av[i] = a[i];
++      bv[i] = b[i];
++    }
++    __m128i acc = __lsx_vmadd_w(zp, __lsx_vld(av, 0), am);
++    acc = __lsx_vmadd_w(acc, __lsx_vld(bv, 0), bm);
++    const __m128i rem = __lsx_vadd_w(
++        __lsx_vand_v(acc, mask), __lsx_vslt_w(acc, zero));
++    acc = __lsx_vsub_w(__lsx_vsra_w(acc, shift), __lsx_vslt_w(threshold, rem));
++    acc = __lsx_vadd_w(acc, yz);
++    acc = __lsx_vmin_w(__lsx_vmax_w(acc, ymin), ymax);
++    uint32_t result[4];
++    __lsx_vst(acc, result, 0);
++    for (size_t i = 0; i < 4; i++) y[i] = (uint8_t) result[i];
++    a += 4;
++    b += 4;
++    y += 4;
++    n -= 4;
++  }
++  while (n-- != 0) {
++    *y++ = pytorch_qnnp_add_quantize(*a++, *b++, *quantization_params);
++  }
++}
+diff --git a/aten/src/ATen/native/quantized/cpu/qnnpack/src/q8vadd/scalar.c b/aten/src/ATen/native/quantized/cpu/qnnpack/src/q8vadd/scalar.c
+new file mode 100644
+index 0000000..cb6493f
+--- /dev/null
++++ b/aten/src/ATen/native/quantized/cpu/qnnpack/src/q8vadd/scalar.c
+@@ -0,0 +1,20 @@
++/*
++ * Copyright (c) Facebook, Inc. and its affiliates.
++ * All rights reserved.
++ *
++ * This source code is licensed under the BSD-style license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++#include <qnnpack/common.h>
++#include <qnnpack/q8vadd.h>
++#include <qnnpack/requantization.h>
++
++void pytorch_q8vadd_ukernel__scalar(
++    size_t n, const uint8_t* a, const uint8_t* b, uint8_t* y,
++    const union pytorch_qnnp_add_quantization_params
++        quantization_params[RESTRICT_STATIC 1]) {
++  while (n-- != 0) {
++    *y++ = pytorch_qnnp_add_quantize(*a++, *b++, *quantization_params);
++  }
++}
+diff --git a/aten/src/ATen/native/quantized/cpu/qnnpack/src/qnnpack/conv-lasx.h b/aten/src/ATen/native/quantized/cpu/qnnpack/src/qnnpack/conv-lasx.h
+new file mode 100644
+index 0000000..1eddb8e
+--- /dev/null
++++ b/aten/src/ATen/native/quantized/cpu/qnnpack/src/qnnpack/conv-lasx.h
+@@ -0,0 +1,30 @@
++/*
++ * Copyright (c) Facebook, Inc. and its affiliates.
++ * All rights reserved.
++ *
++ * This source code is licensed under the BSD-style license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++#pragma once
++#include <qnnpack/pooling-lasx.h>
++
++static inline __m256 pytorch_qnnp_lasx_load_f32(const float* input, size_t n) {
++  float values[8] = {0};
++  memcpy(values, input, n * sizeof(float));
++  return (__m256)__lasx_xvld(values, 0);
++}
++
++static inline void pytorch_qnnp_lasx_requantize_conv(
++    __m256i acc, size_t n, uint8_t* output, const float* scales,
++    const union pytorch_qnnp_conv_quantization_params* params) {
++  const __m256 lo = pytorch_qnnp_lasx_broadcast_f32((float)params->scalar.output_min_less_zero_point);
++  const __m256 hi = pytorch_qnnp_lasx_broadcast_f32((float)params->scalar.output_max_less_zero_point);
++  const __m256 scaled = __lasx_xvfmul_s(__lasx_xvffint_s_w(acc), pytorch_qnnp_lasx_load_f32(scales, n));
++  const __m256 clamped = __lasx_xvfmin_s(__lasx_xvfmax_s(scaled, lo), hi);
++  const __m256i result = __lasx_xvadd_w(__lasx_xvftint_w_s(clamped),
++      __lasx_xvreplgr2vr_w(params->scalar.output_zero_point));
++  const pytorch_qnnp_lasx_u8 bytes =
++      __builtin_convertvector((pytorch_qnnp_lasx_u32)result, pytorch_qnnp_lasx_u8);
++  memcpy(output, &bytes, n);
++}
+diff --git a/aten/src/ATen/native/quantized/cpu/qnnpack/src/qnnpack/conv-lsx.h b/aten/src/ATen/native/quantized/cpu/qnnpack/src/qnnpack/conv-lsx.h
+new file mode 100644
+index 0000000..e2f3016
+--- /dev/null
++++ b/aten/src/ATen/native/quantized/cpu/qnnpack/src/qnnpack/conv-lsx.h
+@@ -0,0 +1,30 @@
++/*
++ * Copyright (c) Facebook, Inc. and its affiliates.
++ * All rights reserved.
++ *
++ * This source code is licensed under the BSD-style license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++#pragma once
++#include <qnnpack/pooling-lsx.h>
++
++static inline __m128 pytorch_qnnp_lsx_load_f32(const float* input, size_t n) {
++  float values[4] = {0};
++  memcpy(values, input, n * sizeof(float));
++  return (__m128)__lsx_vld(values, 0);
++}
++
++static inline void pytorch_qnnp_lsx_requantize_conv(
++    __m128i acc, size_t n, uint8_t* output, const float* scales,
++    const union pytorch_qnnp_conv_quantization_params* params) {
++  const __m128 lo = pytorch_qnnp_lsx_broadcast_f32((float)params->scalar.output_min_less_zero_point);
++  const __m128 hi = pytorch_qnnp_lsx_broadcast_f32((float)params->scalar.output_max_less_zero_point);
++  const __m128 scaled = __lsx_vfmul_s(__lsx_vffint_s_w(acc), pytorch_qnnp_lsx_load_f32(scales, n));
++  const __m128 clamped = __lsx_vfmin_s(__lsx_vfmax_s(scaled, lo), hi);
++  const __m128i result = __lsx_vadd_w(__lsx_vftint_w_s(clamped),
++      __lsx_vreplgr2vr_w(params->scalar.output_zero_point));
++  const pytorch_qnnp_lsx_u8 bytes =
++      __builtin_convertvector((pytorch_qnnp_lsx_u32)result, pytorch_qnnp_lsx_u8);
++  memcpy(output, &bytes, n);
++}
+diff --git a/aten/src/ATen/native/quantized/cpu/qnnpack/src/qnnpack/pooling-lasx.h b/aten/src/ATen/native/quantized/cpu/qnnpack/src/qnnpack/pooling-lasx.h
+new file mode 100644
+index 0000000..021020e
+--- /dev/null
++++ b/aten/src/ATen/native/quantized/cpu/qnnpack/src/qnnpack/pooling-lasx.h
+@@ -0,0 +1,60 @@
++/*
++ * Copyright (c) Facebook, Inc. and its affiliates.
++ * All rights reserved.
++ *
++ * This source code is licensed under the BSD-style license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++#pragma once
++
++#include <lasxintrin.h>
++#include <stdint.h>
++#include <string.h>
++#include <qnnpack/params.h>
++
++typedef uint8_t pytorch_qnnp_lasx_u8 __attribute__((vector_size(8)));
++typedef uint32_t pytorch_qnnp_lasx_u32 __attribute__((vector_size(32)));
++
++static inline __m256i pytorch_qnnp_lasx_load_u8(const uint8_t* input, size_t n) {
++  pytorch_qnnp_lasx_u8 bytes = {0};
++  memcpy(&bytes, input, n);
++  return (__m256i)__builtin_convertvector(bytes, pytorch_qnnp_lasx_u32);
++}
++
++static inline __m256 pytorch_qnnp_lasx_broadcast_f32(float x) {
++  int32_t bits;
++  memcpy(&bits, &x, sizeof(bits));
++  return (__m256)__lasx_xvreplgr2vr_w(bits);
++}
++
++static inline void pytorch_qnnp_lasx_store_pool(
++    __m256i acc, size_t n, uint8_t* output,
++    const union pytorch_qnnp_avgpool_quantization_params* params) {
++  const __m256 scale = pytorch_qnnp_lasx_broadcast_f32(params->scalar.scale);
++  const __m256 lo = pytorch_qnnp_lasx_broadcast_f32(
++      (float)((int32_t)params->scalar.output_min - params->scalar.output_zero_point));
++  const __m256 hi = pytorch_qnnp_lasx_broadcast_f32(
++      (float)((int32_t)params->scalar.output_max - params->scalar.output_zero_point));
++  const __m256 scaled = __lasx_xvfmul_s(__lasx_xvffint_s_w(acc), scale);
++  const __m256 clamped = __lasx_xvfmin_s(__lasx_xvfmax_s(scaled, lo), hi);
++  const __m256i result = __lasx_xvadd_w(__lasx_xvftint_w_s(clamped),
++      __lasx_xvreplgr2vr_w(params->scalar.output_zero_point));
++  const pytorch_qnnp_lasx_u8 bytes =
++      __builtin_convertvector((pytorch_qnnp_lasx_u32)result, pytorch_qnnp_lasx_u8);
++  memcpy(output, &bytes, n);
++}
++
++static inline __m256i pytorch_qnnp_lasx_load_pool_acc(
++    const int32_t* input, size_t n) {
++  int32_t lanes[8] = {0};
++  memcpy(lanes, input, n * sizeof(int32_t));
++  return __lasx_xvld(lanes, 0);
++}
++
++static inline void pytorch_qnnp_lasx_store_pool_acc(
++    __m256i acc, size_t n, int32_t* output) {
++  int32_t lanes[8];
++  __lasx_xvst(acc, lanes, 0);
++  memcpy(output, lanes, n * sizeof(int32_t));
++}
+diff --git a/aten/src/ATen/native/quantized/cpu/qnnpack/src/qnnpack/pooling-lsx.h b/aten/src/ATen/native/quantized/cpu/qnnpack/src/qnnpack/pooling-lsx.h
+new file mode 100644
+index 0000000..5a69f56
+--- /dev/null
++++ b/aten/src/ATen/native/quantized/cpu/qnnpack/src/qnnpack/pooling-lsx.h
+@@ -0,0 +1,60 @@
++/*
++ * Copyright (c) Facebook, Inc. and its affiliates.
++ * All rights reserved.
++ *
++ * This source code is licensed under the BSD-style license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++#pragma once
++
++#include <lsxintrin.h>
++#include <stdint.h>
++#include <string.h>
++#include <qnnpack/params.h>
++
++typedef uint8_t pytorch_qnnp_lsx_u8 __attribute__((vector_size(4)));
++typedef uint32_t pytorch_qnnp_lsx_u32 __attribute__((vector_size(16)));
++
++static inline __m128i pytorch_qnnp_lsx_load_u8(const uint8_t* input, size_t n) {
++  pytorch_qnnp_lsx_u8 bytes = {0};
++  memcpy(&bytes, input, n);
++  return (__m128i)__builtin_convertvector(bytes, pytorch_qnnp_lsx_u32);
++}
++
++static inline __m128 pytorch_qnnp_lsx_broadcast_f32(float x) {
++  int32_t bits;
++  memcpy(&bits, &x, sizeof(bits));
++  return (__m128)__lsx_vreplgr2vr_w(bits);
++}
++
++static inline void pytorch_qnnp_lsx_store_pool(
++    __m128i acc, size_t n, uint8_t* output,
++    const union pytorch_qnnp_avgpool_quantization_params* params) {
++  const __m128 scale = pytorch_qnnp_lsx_broadcast_f32(params->scalar.scale);
++  const __m128 lo = pytorch_qnnp_lsx_broadcast_f32(
++      (float)((int32_t)params->scalar.output_min - params->scalar.output_zero_point));
++  const __m128 hi = pytorch_qnnp_lsx_broadcast_f32(
++      (float)((int32_t)params->scalar.output_max - params->scalar.output_zero_point));
++  const __m128 scaled = __lsx_vfmul_s(__lsx_vffint_s_w(acc), scale);
++  const __m128 clamped = __lsx_vfmin_s(__lsx_vfmax_s(scaled, lo), hi);
++  const __m128i result = __lsx_vadd_w(__lsx_vftint_w_s(clamped),
++      __lsx_vreplgr2vr_w(params->scalar.output_zero_point));
++  const pytorch_qnnp_lsx_u8 bytes =
++      __builtin_convertvector((pytorch_qnnp_lsx_u32)result, pytorch_qnnp_lsx_u8);
++  memcpy(output, &bytes, n);
++}
++
++static inline __m128i pytorch_qnnp_lsx_load_pool_acc(
++    const int32_t* input, size_t n) {
++  int32_t lanes[4] = {0};
++  memcpy(lanes, input, n * sizeof(int32_t));
++  return __lsx_vld(lanes, 0);
++}
++
++static inline void pytorch_qnnp_lsx_store_pool_acc(
++    __m128i acc, size_t n, int32_t* output) {
++  int32_t lanes[4];
++  __lsx_vst(acc, lanes, 0);
++  memcpy(output, lanes, n * sizeof(int32_t));
++}
+diff --git a/aten/src/ATen/native/quantized/cpu/qnnpack/src/qnnpack/q8avgpool.h b/aten/src/ATen/native/quantized/cpu/qnnpack/src/qnnpack/q8avgpool.h
+index 949bf67..b78aa3f 100644
+--- a/aten/src/ATen/native/quantized/cpu/qnnpack/src/qnnpack/q8avgpool.h
++++ b/aten/src/ATen/native/quantized/cpu/qnnpack/src/qnnpack/q8avgpool.h
+@@ -53,6 +53,13 @@ DECLARE_PYTORCH_Q8UPAVGPOOL_UKERNEL_FUNCTION(pytorch_q8avgpool_ukernel_up8xm__ne
+ DECLARE_PYTORCH_Q8UPAVGPOOL_UKERNEL_FUNCTION(pytorch_q8avgpool_ukernel_up8x9__sse2)
+ DECLARE_PYTORCH_Q8UPAVGPOOL_UKERNEL_FUNCTION(pytorch_q8avgpool_ukernel_up8xm__sse2)
+ 
++DECLARE_PYTORCH_Q8UPAVGPOOL_UKERNEL_FUNCTION(pytorch_q8avgpool_ukernel_up8xm__lsx)
++DECLARE_PYTORCH_Q8UPAVGPOOL_UKERNEL_FUNCTION(pytorch_q8avgpool_ukernel_up8xm__lasx)
++DECLARE_PYTORCH_Q8UPAVGPOOL_UKERNEL_FUNCTION(pytorch_q8avgpool_ukernel_up8x9__lsx)
++DECLARE_PYTORCH_Q8UPAVGPOOL_UKERNEL_FUNCTION(pytorch_q8avgpool_ukernel_up8x9__lasx)
++DECLARE_PYTORCH_Q8MPAVGPOOL_UKERNEL_FUNCTION(pytorch_q8avgpool_ukernel_mp8x9p8q__lsx)
++DECLARE_PYTORCH_Q8MPAVGPOOL_UKERNEL_FUNCTION(pytorch_q8avgpool_ukernel_mp8x9p8q__lasx)
++
+ #ifdef __cplusplus
+ } /* extern "C" */
+ #endif
+diff --git a/aten/src/ATen/native/quantized/cpu/qnnpack/src/qnnpack/q8conv.h b/aten/src/ATen/native/quantized/cpu/qnnpack/src/qnnpack/q8conv.h
+index 9b4be43..5e336fc 100644
+--- a/aten/src/ATen/native/quantized/cpu/qnnpack/src/qnnpack/q8conv.h
++++ b/aten/src/ATen/native/quantized/cpu/qnnpack/src/qnnpack/q8conv.h
+@@ -37,6 +37,9 @@ DECLARE_PYTORCH_Q8CONV_UKERNEL_FUNCTION(pytorch_q8conv_ukernel_8x8__aarch64_neon
+ DECLARE_PYTORCH_Q8CONV_UKERNEL_FUNCTION(pytorch_q8conv_ukernel_8x8__neon)
+ DECLARE_PYTORCH_Q8CONV_UKERNEL_FUNCTION(pytorch_q8conv_ukernel_4x4c2__sse2)
+ 
++DECLARE_PYTORCH_Q8CONV_UKERNEL_FUNCTION(pytorch_q8conv_ukernel_4x8__lsx)
++DECLARE_PYTORCH_Q8CONV_UKERNEL_FUNCTION(pytorch_q8conv_ukernel_4x8__lasx)
++
+ #ifdef __cplusplus
+ } /* extern "C" */
+ #endif
+diff --git a/aten/src/ATen/native/quantized/cpu/qnnpack/src/qnnpack/q8dwconv.h b/aten/src/ATen/native/quantized/cpu/qnnpack/src/qnnpack/q8dwconv.h
+index 56783f2..9640654 100644
+--- a/aten/src/ATen/native/quantized/cpu/qnnpack/src/qnnpack/q8dwconv.h
++++ b/aten/src/ATen/native/quantized/cpu/qnnpack/src/qnnpack/q8dwconv.h
+@@ -77,6 +77,17 @@ DECLARE_PYTORCH_Q8MPDWCONV_3D_UKERNEL_FUNCTION(
+ DECLARE_PYTORCH_Q8MPDWCONV_3D_UKERNEL_FUNCTION(
+     pytorch_q8dwconv_ukernel_mp8x27__sse2)
+ 
++DECLARE_PYTORCH_Q8UPDWCONV_UKERNEL_FUNCTION(pytorch_q8dwconv_ukernel_up8x9__lsx)
++DECLARE_PYTORCH_Q8UPDWCONV_UKERNEL_FUNCTION(pytorch_q8dwconv_ukernel_up8x9__lasx)
++DECLARE_PYTORCH_Q8UPDWCONV_UKERNEL_FUNCTION(pytorch_q8dwconv_ukernel_up8x9_per_channel__lsx)
++DECLARE_PYTORCH_Q8UPDWCONV_UKERNEL_FUNCTION(pytorch_q8dwconv_ukernel_up8x9_per_channel__lasx)
++DECLARE_PYTORCH_Q8MPDWCONV_UKERNEL_FUNCTION(pytorch_q8dwconv_ukernel_mp8x25__lsx)
++DECLARE_PYTORCH_Q8MPDWCONV_UKERNEL_FUNCTION(pytorch_q8dwconv_ukernel_mp8x25__lasx)
++DECLARE_PYTORCH_Q8MPDWCONV_UKERNEL_FUNCTION(pytorch_q8dwconv_ukernel_mp8x25_per_channel__lsx)
++DECLARE_PYTORCH_Q8MPDWCONV_UKERNEL_FUNCTION(pytorch_q8dwconv_ukernel_mp8x25_per_channel__lasx)
++DECLARE_PYTORCH_Q8MPDWCONV_3D_UKERNEL_FUNCTION(pytorch_q8dwconv_ukernel_mp8x27__lsx)
++DECLARE_PYTORCH_Q8MPDWCONV_3D_UKERNEL_FUNCTION(pytorch_q8dwconv_ukernel_mp8x27__lasx)
++
+ #ifdef __cplusplus
+ } /* extern "C" */
+ #endif
+diff --git a/aten/src/ATen/native/quantized/cpu/qnnpack/src/qnnpack/q8gavgpool.h b/aten/src/ATen/native/quantized/cpu/qnnpack/src/qnnpack/q8gavgpool.h
+index f6835a9..080075e 100644
+--- a/aten/src/ATen/native/quantized/cpu/qnnpack/src/qnnpack/q8gavgpool.h
++++ b/aten/src/ATen/native/quantized/cpu/qnnpack/src/qnnpack/q8gavgpool.h
+@@ -49,6 +49,13 @@ DECLARE_PYTORCH_Q8UPGAVGPOOL_UKERNEL_FUNCTION(pytorch_q8gavgpool_ukernel_up8xm__
+ DECLARE_PYTORCH_Q8UPGAVGPOOL_UKERNEL_FUNCTION(pytorch_q8gavgpool_ukernel_up8x7__sse2)
+ DECLARE_PYTORCH_Q8UPGAVGPOOL_UKERNEL_FUNCTION(pytorch_q8gavgpool_ukernel_up8xm__sse2)
+ 
++DECLARE_PYTORCH_Q8UPGAVGPOOL_UKERNEL_FUNCTION(pytorch_q8gavgpool_ukernel_up8xm__lsx)
++DECLARE_PYTORCH_Q8UPGAVGPOOL_UKERNEL_FUNCTION(pytorch_q8gavgpool_ukernel_up8xm__lasx)
++DECLARE_PYTORCH_Q8UPGAVGPOOL_UKERNEL_FUNCTION(pytorch_q8gavgpool_ukernel_up8x7__lsx)
++DECLARE_PYTORCH_Q8UPGAVGPOOL_UKERNEL_FUNCTION(pytorch_q8gavgpool_ukernel_up8x7__lasx)
++DECLARE_PYTORCH_Q8MPGAVGPOOL_UKERNEL_FUNCTION(pytorch_q8gavgpool_ukernel_mp8x7p7q__lsx)
++DECLARE_PYTORCH_Q8MPGAVGPOOL_UKERNEL_FUNCTION(pytorch_q8gavgpool_ukernel_mp8x7p7q__lasx)
++
+ #ifdef __cplusplus
+ } /* extern "C" */
+ #endif
+diff --git a/aten/src/ATen/native/quantized/cpu/qnnpack/src/qnnpack/q8gemm.h b/aten/src/ATen/native/quantized/cpu/qnnpack/src/qnnpack/q8gemm.h
+index 2bf54d8..ffa2e35 100644
+--- a/aten/src/ATen/native/quantized/cpu/qnnpack/src/qnnpack/q8gemm.h
++++ b/aten/src/ATen/native/quantized/cpu/qnnpack/src/qnnpack/q8gemm.h
+@@ -91,6 +91,11 @@ PYTORCH_QNNP_INTERNAL void pytorch_q8sumrows_ukernel_4x__neon(
+     const int32_t multiplier,
+     int32_t* row_sum);
+ 
++DECLARE_PYTORCH_Q8GEMM_UKERNEL_FUNCTION(pytorch_q8gemm_ukernel_4x8__lsx)
++DECLARE_PYTORCH_Q8GEMM_UKERNEL_FUNCTION(pytorch_q8gemm_ukernel_4x8__lasx)
++DECLARE_PYTORCH_Q8GEMM_DYNAMIC_QUANTIZATION_UKERNEL_FUNCTION(pytorch_q8gemm_dq_ukernel_4x8__lsx)
++DECLARE_PYTORCH_Q8GEMM_DYNAMIC_QUANTIZATION_UKERNEL_FUNCTION(pytorch_q8gemm_dq_ukernel_4x8__lasx)
++
+ #ifdef __cplusplus
+ } /* extern "C" */
+ #endif
+diff --git a/aten/src/ATen/native/quantized/cpu/qnnpack/src/qnnpack/q8gemm_sparse.h b/aten/src/ATen/native/quantized/cpu/qnnpack/src/qnnpack/q8gemm_sparse.h
+index a4079f9..437dd4c 100644
+--- a/aten/src/ATen/native/quantized/cpu/qnnpack/src/qnnpack/q8gemm_sparse.h
++++ b/aten/src/ATen/native/quantized/cpu/qnnpack/src/qnnpack/q8gemm_sparse.h
+@@ -145,6 +145,34 @@ DECLARE_PYTORCH_Q8GEMM_PARSE_PACKA_UKERNEL_FUNCTION(
+ DECLARE_PYTORCH_Q8GEMM_PARSE_PACKA_UKERNEL_FUNCTION(
+     pytorch_q8gemm_sparse_packA_ukernel_8x4__sse2)
+ 
++DECLARE_PYTORCH_Q8GEMM_PARSE_PACKA_UKERNEL_FUNCTION(pytorch_q8gemm_sparse_packA_ukernel_8x4__lsx)
++DECLARE_PYTORCH_Q8GEMM_PARSE_PACKA_UKERNEL_FUNCTION(pytorch_q8gemm_sparse_packA_ukernel_8x4__lasx)
++DECLARE_PYTORCH_Q8GEMM_DYNAMIC_QUANTIZATION_SPARSE_PACKEDA_UKERNEL_FUNCTION(
++    pytorch_q8gemm_dq_sparse_1x4_ukernel_8x4_packedA_w32__lsx, uint32_t)
++DECLARE_PYTORCH_Q8GEMM_DYNAMIC_QUANTIZATION_SPARSE_PACKEDA_UKERNEL_FUNCTION(
++    pytorch_q8gemm_dq_sparse_1x4_ukernel_8x4_packedA_w16__lsx, uint16_t)
++DECLARE_PYTORCH_Q8GEMM_DYNAMIC_QUANTIZATION_SPARSE_PACKEDA_UKERNEL_FUNCTION(
++    pytorch_q8gemm_dq_sparse_1x4_ukernel_8x4_packedA_w8__lsx, uint8_t)
++DECLARE_PYTORCH_Q8GEMM_DYNAMIC_QUANTIZATION_SPARSE_PACKEDA_UKERNEL_FUNCTION(
++    pytorch_q8gemm_dq_sparse_1x4_ukernel_8x4_packedA_w32__lasx, uint32_t)
++DECLARE_PYTORCH_Q8GEMM_DYNAMIC_QUANTIZATION_SPARSE_PACKEDA_UKERNEL_FUNCTION(
++    pytorch_q8gemm_dq_sparse_1x4_ukernel_8x4_packedA_w16__lasx, uint16_t)
++DECLARE_PYTORCH_Q8GEMM_DYNAMIC_QUANTIZATION_SPARSE_PACKEDA_UKERNEL_FUNCTION(
++    pytorch_q8gemm_dq_sparse_1x4_ukernel_8x4_packedA_w8__lasx, uint8_t)
++
++DECLARE_PYTORCH_Q8GEMM_DYNAMIC_QUANTIZATION_SPARSE_PACKEDA_UKERNEL_FUNCTION(
++    pytorch_q8gemm_dq_sparse_8x1_ukernel_8x8_packedA_w32__lsx, uint32_t)
++DECLARE_PYTORCH_Q8GEMM_DYNAMIC_QUANTIZATION_SPARSE_PACKEDA_UKERNEL_FUNCTION(
++    pytorch_q8gemm_dq_sparse_8x1_ukernel_8x8_packedA_w16__lsx, uint16_t)
++DECLARE_PYTORCH_Q8GEMM_DYNAMIC_QUANTIZATION_SPARSE_PACKEDA_UKERNEL_FUNCTION(
++    pytorch_q8gemm_dq_sparse_8x1_ukernel_8x8_packedA_w8__lsx, uint8_t)
++DECLARE_PYTORCH_Q8GEMM_DYNAMIC_QUANTIZATION_SPARSE_PACKEDA_UKERNEL_FUNCTION(
++    pytorch_q8gemm_dq_sparse_8x1_ukernel_8x8_packedA_w32__lasx, uint32_t)
++DECLARE_PYTORCH_Q8GEMM_DYNAMIC_QUANTIZATION_SPARSE_PACKEDA_UKERNEL_FUNCTION(
++    pytorch_q8gemm_dq_sparse_8x1_ukernel_8x8_packedA_w16__lasx, uint16_t)
++DECLARE_PYTORCH_Q8GEMM_DYNAMIC_QUANTIZATION_SPARSE_PACKEDA_UKERNEL_FUNCTION(
++    pytorch_q8gemm_dq_sparse_8x1_ukernel_8x8_packedA_w8__lasx, uint8_t)
++
+ #ifdef __cplusplus
+ } /* extern "C" */
+ #endif
+diff --git a/aten/src/ATen/native/quantized/cpu/qnnpack/src/qnnpack/q8vadd.h b/aten/src/ATen/native/quantized/cpu/qnnpack/src/qnnpack/q8vadd.h
+index 06b12ee..4e49e06 100644
+--- a/aten/src/ATen/native/quantized/cpu/qnnpack/src/qnnpack/q8vadd.h
++++ b/aten/src/ATen/native/quantized/cpu/qnnpack/src/qnnpack/q8vadd.h
+@@ -28,6 +28,9 @@ extern "C" {
+ 
+ DECLARE_PYTORCH_Q8VADD_UKERNEL_FUNCTION(pytorch_q8vadd_ukernel__neon)
+ DECLARE_PYTORCH_Q8VADD_UKERNEL_FUNCTION(pytorch_q8vadd_ukernel__sse2)
++DECLARE_PYTORCH_Q8VADD_UKERNEL_FUNCTION(pytorch_q8vadd_ukernel__scalar)
++DECLARE_PYTORCH_Q8VADD_UKERNEL_FUNCTION(pytorch_q8vadd_ukernel__lsx)
++DECLARE_PYTORCH_Q8VADD_UKERNEL_FUNCTION(pytorch_q8vadd_ukernel__lasx)
+ 
+ #ifdef __cplusplus
+ } /* extern "C" */
+diff --git a/aten/src/ATen/native/quantized/cpu/qnnpack/src/qnnpack/u8clamp.h b/aten/src/ATen/native/quantized/cpu/qnnpack/src/qnnpack/u8clamp.h
+index c4e223b..9838227 100644
+--- a/aten/src/ATen/native/quantized/cpu/qnnpack/src/qnnpack/u8clamp.h
++++ b/aten/src/ATen/native/quantized/cpu/qnnpack/src/qnnpack/u8clamp.h
+@@ -27,6 +27,9 @@ extern "C" {
+ 
+ DECLARE_PYTORCH_U8CLAMP_UKERNEL_FUNCTION(pytorch_u8clamp_ukernel__neon)
+ DECLARE_PYTORCH_U8CLAMP_UKERNEL_FUNCTION(pytorch_u8clamp_ukernel__sse2)
++DECLARE_PYTORCH_U8CLAMP_UKERNEL_FUNCTION(pytorch_u8clamp_ukernel__scalar)
++DECLARE_PYTORCH_U8CLAMP_UKERNEL_FUNCTION(pytorch_u8clamp_ukernel__lsx)
++DECLARE_PYTORCH_U8CLAMP_UKERNEL_FUNCTION(pytorch_u8clamp_ukernel__lasx)
+ 
+ #ifdef __cplusplus
+ } /* extern "C" */
+diff --git a/aten/src/ATen/native/quantized/cpu/qnnpack/src/qnnpack/u8maxpool.h b/aten/src/ATen/native/quantized/cpu/qnnpack/src/qnnpack/u8maxpool.h
+index 8231c8f..f0a9eed 100644
+--- a/aten/src/ATen/native/quantized/cpu/qnnpack/src/qnnpack/u8maxpool.h
++++ b/aten/src/ATen/native/quantized/cpu/qnnpack/src/qnnpack/u8maxpool.h
+@@ -31,8 +31,14 @@ extern "C" {
+ 
+ DECLARE_PYTORCH_U8MAXPOOL_UKERNEL_FUNCTION(pytorch_u8maxpool_ukernel_16x9p8q__neon)
+ DECLARE_PYTORCH_U8MAXPOOL_UKERNEL_FUNCTION(pytorch_u8maxpool_ukernel_16x9p8q__sse2)
++DECLARE_PYTORCH_U8MAXPOOL_UKERNEL_FUNCTION(pytorch_u8maxpool_ukernel_16x9p8q__scalar)
++DECLARE_PYTORCH_U8MAXPOOL_UKERNEL_FUNCTION(pytorch_u8maxpool_ukernel_16x9p8q__lsx)
++DECLARE_PYTORCH_U8MAXPOOL_UKERNEL_FUNCTION(pytorch_u8maxpool_ukernel_16x9p8q__lasx)
+ DECLARE_PYTORCH_U8MAXPOOL_UKERNEL_FUNCTION(pytorch_u8maxpool_ukernel_sub16__neon)
+ DECLARE_PYTORCH_U8MAXPOOL_UKERNEL_FUNCTION(pytorch_u8maxpool_ukernel_sub16__sse2)
++DECLARE_PYTORCH_U8MAXPOOL_UKERNEL_FUNCTION(pytorch_u8maxpool_ukernel_sub16__scalar)
++DECLARE_PYTORCH_U8MAXPOOL_UKERNEL_FUNCTION(pytorch_u8maxpool_ukernel_sub16__lsx)
++DECLARE_PYTORCH_U8MAXPOOL_UKERNEL_FUNCTION(pytorch_u8maxpool_ukernel_sub16__lasx)
+ 
+ #ifdef __cplusplus
+ } /* extern "C" */
+diff --git a/aten/src/ATen/native/quantized/cpu/qnnpack/src/qnnpack/u8rmax.h b/aten/src/ATen/native/quantized/cpu/qnnpack/src/qnnpack/u8rmax.h
+index 24d3cd0..8397b7f 100644
+--- a/aten/src/ATen/native/quantized/cpu/qnnpack/src/qnnpack/u8rmax.h
++++ b/aten/src/ATen/native/quantized/cpu/qnnpack/src/qnnpack/u8rmax.h
+@@ -23,6 +23,9 @@ extern "C" {
+ 
+ DECLARE_PYTORCH_U8RMAX_UKERNEL_FUNCTION(pytorch_u8rmax_ukernel__neon)
+ DECLARE_PYTORCH_U8RMAX_UKERNEL_FUNCTION(pytorch_u8rmax_ukernel__sse2)
++DECLARE_PYTORCH_U8RMAX_UKERNEL_FUNCTION(pytorch_u8rmax_ukernel__scalar)
++DECLARE_PYTORCH_U8RMAX_UKERNEL_FUNCTION(pytorch_u8rmax_ukernel__lsx)
++DECLARE_PYTORCH_U8RMAX_UKERNEL_FUNCTION(pytorch_u8rmax_ukernel__lasx)
+ 
+ #ifdef __cplusplus
+ } /* extern "C" */
+diff --git a/aten/src/ATen/native/quantized/cpu/qnnpack/src/qnnpack/x8zip.h b/aten/src/ATen/native/quantized/cpu/qnnpack/src/qnnpack/x8zip.h
+index 7f3430d..3512130 100644
+--- a/aten/src/ATen/native/quantized/cpu/qnnpack/src/qnnpack/x8zip.h
++++ b/aten/src/ATen/native/quantized/cpu/qnnpack/src/qnnpack/x8zip.h
+@@ -35,6 +35,15 @@ DECLARE_PYTORCH_XZIPC_UKERNEL_FUNCTION(pytorch_qnnp_x8zip_x4__sse2)
+ DECLARE_PYTORCH_XZIPV_UKERNEL_FUNCTION(pytorch_qnnp_x8zip_xm__neon)
+ DECLARE_PYTORCH_XZIPV_UKERNEL_FUNCTION(pytorch_qnnp_x8zip_xm__sse2)
+ 
++DECLARE_PYTORCH_XZIPC_UKERNEL_FUNCTION(pytorch_qnnp_x8zip_x2__lsx)
++DECLARE_PYTORCH_XZIPC_UKERNEL_FUNCTION(pytorch_qnnp_x8zip_x2__lasx)
++DECLARE_PYTORCH_XZIPC_UKERNEL_FUNCTION(pytorch_qnnp_x8zip_x3__lsx)
++DECLARE_PYTORCH_XZIPC_UKERNEL_FUNCTION(pytorch_qnnp_x8zip_x3__lasx)
++DECLARE_PYTORCH_XZIPC_UKERNEL_FUNCTION(pytorch_qnnp_x8zip_x4__lsx)
++DECLARE_PYTORCH_XZIPC_UKERNEL_FUNCTION(pytorch_qnnp_x8zip_x4__lasx)
++DECLARE_PYTORCH_XZIPV_UKERNEL_FUNCTION(pytorch_qnnp_x8zip_xm__lsx)
++DECLARE_PYTORCH_XZIPV_UKERNEL_FUNCTION(pytorch_qnnp_x8zip_xm__lasx)
++
+ #ifdef __cplusplus
+ } /* extern "C" */
+ #endif
+diff --git a/aten/src/ATen/native/quantized/cpu/qnnpack/src/u8clamp/lasx.c b/aten/src/ATen/native/quantized/cpu/qnnpack/src/u8clamp/lasx.c
+new file mode 100644
+index 0000000..1d67c54
+--- /dev/null
++++ b/aten/src/ATen/native/quantized/cpu/qnnpack/src/u8clamp/lasx.c
+@@ -0,0 +1,33 @@
++/*
++ * Copyright (c) Facebook, Inc. and its affiliates.
++ * All rights reserved.
++ *
++ * This source code is licensed under the BSD-style license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++#include <assert.h>
++#include <string.h>
++#include <lasxintrin.h>
++#include <qnnpack/u8clamp.h>
++
++void pytorch_u8clamp_ukernel__lasx(
++    size_t n, const uint8_t* x, uint8_t* y,
++    const union pytorch_qnnp_u8_clamping_params params[RESTRICT_STATIC 1]) {
++  assert(n != 0);
++  const uint8_t lo = (uint8_t)params->scalar.output_min;
++  const uint8_t hi = (uint8_t)params->scalar.output_max;
++  const __m256i vlo = __lasx_xvreplgr2vr_b(lo);
++  const __m256i vhi = __lasx_xvreplgr2vr_b(hi);
++  for (; n >= 32; n -= 32) {
++    const __m256i v = __lasx_xvld(x, 0);
++    __lasx_xvst(__lasx_xvmin_bu(__lasx_xvmax_bu(v, vlo), vhi), y, 0);
++    x += 32;
++    y += 32;
++  }
++  while (n-- != 0) {
++    uint8_t v = *x++;
++    v = v < lo ? lo : v;
++    *y++ = v > hi ? hi : v;
++  }
++}
+diff --git a/aten/src/ATen/native/quantized/cpu/qnnpack/src/u8clamp/lsx.c b/aten/src/ATen/native/quantized/cpu/qnnpack/src/u8clamp/lsx.c
+new file mode 100644
+index 0000000..c897831
+--- /dev/null
++++ b/aten/src/ATen/native/quantized/cpu/qnnpack/src/u8clamp/lsx.c
+@@ -0,0 +1,33 @@
++/*
++ * Copyright (c) Facebook, Inc. and its affiliates.
++ * All rights reserved.
++ *
++ * This source code is licensed under the BSD-style license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++#include <assert.h>
++#include <string.h>
++#include <lsxintrin.h>
++#include <qnnpack/u8clamp.h>
++
++void pytorch_u8clamp_ukernel__lsx(
++    size_t n, const uint8_t* x, uint8_t* y,
++    const union pytorch_qnnp_u8_clamping_params params[RESTRICT_STATIC 1]) {
++  assert(n != 0);
++  const uint8_t lo = (uint8_t)params->scalar.output_min;
++  const uint8_t hi = (uint8_t)params->scalar.output_max;
++  const __m128i vlo = __lsx_vreplgr2vr_b(lo);
++  const __m128i vhi = __lsx_vreplgr2vr_b(hi);
++  for (; n >= 16; n -= 16) {
++    const __m128i v = __lsx_vld(x, 0);
++    __lsx_vst(__lsx_vmin_bu(__lsx_vmax_bu(v, vlo), vhi), y, 0);
++    x += 16;
++    y += 16;
++  }
++  while (n-- != 0) {
++    uint8_t v = *x++;
++    v = v < lo ? lo : v;
++    *y++ = v > hi ? hi : v;
++  }
++}
+diff --git a/aten/src/ATen/native/quantized/cpu/qnnpack/src/u8clamp/scalar.c b/aten/src/ATen/native/quantized/cpu/qnnpack/src/u8clamp/scalar.c
+new file mode 100644
+index 0000000..92e436c
+--- /dev/null
++++ b/aten/src/ATen/native/quantized/cpu/qnnpack/src/u8clamp/scalar.c
+@@ -0,0 +1,24 @@
++/*
++ * Copyright (c) Facebook, Inc. and its affiliates.
++ * All rights reserved.
++ *
++ * This source code is licensed under the BSD-style license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++#include <assert.h>
++#include <string.h>
++#include <qnnpack/u8clamp.h>
++
++void pytorch_u8clamp_ukernel__scalar(
++    size_t n, const uint8_t* x, uint8_t* y,
++    const union pytorch_qnnp_u8_clamping_params params[RESTRICT_STATIC 1]) {
++  assert(n != 0);
++  const uint8_t lo = (uint8_t)params->scalar.output_min;
++  const uint8_t hi = (uint8_t)params->scalar.output_max;
++  while (n-- != 0) {
++    uint8_t v = *x++;
++    v = v < lo ? lo : v;
++    *y++ = v > hi ? hi : v;
++  }
++}
+diff --git a/aten/src/ATen/native/quantized/cpu/qnnpack/src/u8maxpool/lasx.c b/aten/src/ATen/native/quantized/cpu/qnnpack/src/u8maxpool/lasx.c
+new file mode 100644
+index 0000000..d0bbf2e
+--- /dev/null
++++ b/aten/src/ATen/native/quantized/cpu/qnnpack/src/u8maxpool/lasx.c
+@@ -0,0 +1,67 @@
++/*
++ * Copyright (c) Facebook, Inc. and its affiliates.
++ * All rights reserved.
++ *
++ * This source code is licensed under the BSD-style license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++#include <assert.h>
++#include <string.h>
++#include <lasxintrin.h>
++#include <qnnpack/u8maxpool.h>
++
++static void maxpool(
++    size_t n, size_t ks, size_t kc, size_t packed_ks,
++    const uint8_t** input, uint8_t* output,
++    size_t input_increment, size_t output_increment,
++    const union pytorch_qnnp_u8_clamping_params* params) {
++  assert(n != 0 && ks != 0 && kc != 0);
++  const uint8_t lo = (uint8_t)params->scalar.output_min;
++  const uint8_t hi = (uint8_t)params->scalar.output_max;
++  const __m256i vlo = __lasx_xvreplgr2vr_b(lo);
++  const __m256i vhi = __lasx_xvreplgr2vr_b(hi);
++  do {
++    size_t c = 0;
++    for (; c + 32 <= kc; c += 32) {
++      __m256i vmax = __lasx_xvreplgr2vr_b(0);
++      for (size_t k = 0; k < ks; k++) {
++        vmax = __lasx_xvmax_bu(vmax, __lasx_xvld(input[k] + c, 0));
++      }
++      __lasx_xvst(__lasx_xvmin_bu(__lasx_xvmax_bu(vmax, vlo), vhi), output + c, 0);
++    }
++    if (c < kc) {
++      const size_t tail = kc - c;
++      __m256i vmax = __lasx_xvreplgr2vr_b(0);
++      for (size_t k = 0; k < ks; k++) {
++        uint8_t lanes[32] = {0};
++        memcpy(lanes, input[k] + c, tail);
++        vmax = __lasx_xvmax_bu(vmax, __lasx_xvld(lanes, 0));
++      }
++      uint8_t lanes[32];
++      __lasx_xvst(__lasx_xvmin_bu(__lasx_xvmax_bu(vmax, vlo), vhi), lanes, 0);
++      memcpy(output + c, lanes, tail);
++    }
++    // The operator's packed indirection ABI advances by mr/qr even when
++    // the final pooling window has fewer than the padded number of entries.
++    input = (const uint8_t**)((uintptr_t)(input + packed_ks) + input_increment);
++    output = (uint8_t*)((uintptr_t)(output + kc) + output_increment);
++  } while (--n != 0);
++}
++
++void pytorch_u8maxpool_ukernel_sub16__lasx(
++    size_t n, size_t ks, size_t kc, const uint8_t** input, uint8_t* output,
++    size_t input_increment, size_t output_increment,
++    const union pytorch_qnnp_u8_clamping_params params[RESTRICT_STATIC 1]) {
++  assert(kc < 16);
++  maxpool(n, ks, kc, ks, input, output, input_increment, output_increment, params);
++}
++
++void pytorch_u8maxpool_ukernel_16x9p8q__lasx(
++    size_t n, size_t ks, size_t kc, const uint8_t** input, uint8_t* output,
++    size_t input_increment, size_t output_increment,
++    const union pytorch_qnnp_u8_clamping_params params[RESTRICT_STATIC 1]) {
++  assert(kc >= 16);
++  const size_t packed_ks = ks <= 9 ? 9 : 9 + ((ks - 9 + 7) / 8) * 8;
++  maxpool(n, ks, kc, packed_ks, input, output, input_increment, output_increment, params);
++}
+diff --git a/aten/src/ATen/native/quantized/cpu/qnnpack/src/u8maxpool/lsx.c b/aten/src/ATen/native/quantized/cpu/qnnpack/src/u8maxpool/lsx.c
+new file mode 100644
+index 0000000..482ba75
+--- /dev/null
++++ b/aten/src/ATen/native/quantized/cpu/qnnpack/src/u8maxpool/lsx.c
+@@ -0,0 +1,67 @@
++/*
++ * Copyright (c) Facebook, Inc. and its affiliates.
++ * All rights reserved.
++ *
++ * This source code is licensed under the BSD-style license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++#include <assert.h>
++#include <string.h>
++#include <lsxintrin.h>
++#include <qnnpack/u8maxpool.h>
++
++static void maxpool(
++    size_t n, size_t ks, size_t kc, size_t packed_ks,
++    const uint8_t** input, uint8_t* output,
++    size_t input_increment, size_t output_increment,
++    const union pytorch_qnnp_u8_clamping_params* params) {
++  assert(n != 0 && ks != 0 && kc != 0);
++  const uint8_t lo = (uint8_t)params->scalar.output_min;
++  const uint8_t hi = (uint8_t)params->scalar.output_max;
++  const __m128i vlo = __lsx_vreplgr2vr_b(lo);
++  const __m128i vhi = __lsx_vreplgr2vr_b(hi);
++  do {
++    size_t c = 0;
++    for (; c + 16 <= kc; c += 16) {
++      __m128i vmax = __lsx_vreplgr2vr_b(0);
++      for (size_t k = 0; k < ks; k++) {
++        vmax = __lsx_vmax_bu(vmax, __lsx_vld(input[k] + c, 0));
++      }
++      __lsx_vst(__lsx_vmin_bu(__lsx_vmax_bu(vmax, vlo), vhi), output + c, 0);
++    }
++    if (c < kc) {
++      const size_t tail = kc - c;
++      __m128i vmax = __lsx_vreplgr2vr_b(0);
++      for (size_t k = 0; k < ks; k++) {
++        uint8_t lanes[16] = {0};
++        memcpy(lanes, input[k] + c, tail);
++        vmax = __lsx_vmax_bu(vmax, __lsx_vld(lanes, 0));
++      }
++      uint8_t lanes[16];
++      __lsx_vst(__lsx_vmin_bu(__lsx_vmax_bu(vmax, vlo), vhi), lanes, 0);
++      memcpy(output + c, lanes, tail);
++    }
++    // The operator's packed indirection ABI advances by mr/qr even when
++    // the final pooling window has fewer than the padded number of entries.
++    input = (const uint8_t**)((uintptr_t)(input + packed_ks) + input_increment);
++    output = (uint8_t*)((uintptr_t)(output + kc) + output_increment);
++  } while (--n != 0);
++}
++
++void pytorch_u8maxpool_ukernel_sub16__lsx(
++    size_t n, size_t ks, size_t kc, const uint8_t** input, uint8_t* output,
++    size_t input_increment, size_t output_increment,
++    const union pytorch_qnnp_u8_clamping_params params[RESTRICT_STATIC 1]) {
++  assert(kc < 16);
++  maxpool(n, ks, kc, ks, input, output, input_increment, output_increment, params);
++}
++
++void pytorch_u8maxpool_ukernel_16x9p8q__lsx(
++    size_t n, size_t ks, size_t kc, const uint8_t** input, uint8_t* output,
++    size_t input_increment, size_t output_increment,
++    const union pytorch_qnnp_u8_clamping_params params[RESTRICT_STATIC 1]) {
++  assert(kc >= 16);
++  const size_t packed_ks = ks <= 9 ? 9 : 9 + ((ks - 9 + 7) / 8) * 8;
++  maxpool(n, ks, kc, packed_ks, input, output, input_increment, output_increment, params);
++}
+diff --git a/aten/src/ATen/native/quantized/cpu/qnnpack/src/u8maxpool/scalar.c b/aten/src/ATen/native/quantized/cpu/qnnpack/src/u8maxpool/scalar.c
+new file mode 100644
+index 0000000..86b963a
+--- /dev/null
++++ b/aten/src/ATen/native/quantized/cpu/qnnpack/src/u8maxpool/scalar.c
+@@ -0,0 +1,53 @@
++/*
++ * Copyright (c) Facebook, Inc. and its affiliates.
++ * All rights reserved.
++ *
++ * This source code is licensed under the BSD-style license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++#include <assert.h>
++#include <string.h>
++#include <qnnpack/u8maxpool.h>
++
++static void maxpool(
++    size_t n, size_t ks, size_t kc, size_t packed_ks,
++    const uint8_t** input, uint8_t* output,
++    size_t input_increment, size_t output_increment,
++    const union pytorch_qnnp_u8_clamping_params* params) {
++  assert(n != 0 && ks != 0 && kc != 0);
++  const uint8_t lo = (uint8_t)params->scalar.output_min;
++  const uint8_t hi = (uint8_t)params->scalar.output_max;
++  do {
++    for (size_t c = 0; c < kc; c++) {
++      uint8_t v = 0;
++      for (size_t k = 0; k < ks; k++) {
++        const uint8_t x = input[k][c];
++        v = x > v ? x : v;
++      }
++      v = v < lo ? lo : v;
++      output[c] = v > hi ? hi : v;
++    }
++    // The operator's packed indirection ABI advances by mr/qr even when
++    // the final pooling window has fewer than the padded number of entries.
++    input = (const uint8_t**)((uintptr_t)(input + packed_ks) + input_increment);
++    output = (uint8_t*)((uintptr_t)(output + kc) + output_increment);
++  } while (--n != 0);
++}
++
++void pytorch_u8maxpool_ukernel_sub16__scalar(
++    size_t n, size_t ks, size_t kc, const uint8_t** input, uint8_t* output,
++    size_t input_increment, size_t output_increment,
++    const union pytorch_qnnp_u8_clamping_params params[RESTRICT_STATIC 1]) {
++  assert(kc < 16);
++  maxpool(n, ks, kc, ks, input, output, input_increment, output_increment, params);
++}
++
++void pytorch_u8maxpool_ukernel_16x9p8q__scalar(
++    size_t n, size_t ks, size_t kc, const uint8_t** input, uint8_t* output,
++    size_t input_increment, size_t output_increment,
++    const union pytorch_qnnp_u8_clamping_params params[RESTRICT_STATIC 1]) {
++  assert(kc >= 16);
++  const size_t packed_ks = ks <= 9 ? 9 : 9 + ((ks - 9 + 7) / 8) * 8;
++  maxpool(n, ks, kc, packed_ks, input, output, input_increment, output_increment, params);
++}
+diff --git a/aten/src/ATen/native/quantized/cpu/qnnpack/src/u8rmax/lasx.c b/aten/src/ATen/native/quantized/cpu/qnnpack/src/u8rmax/lasx.c
+new file mode 100644
+index 0000000..3cfe664
+--- /dev/null
++++ b/aten/src/ATen/native/quantized/cpu/qnnpack/src/u8rmax/lasx.c
+@@ -0,0 +1,33 @@
++/*
++ * Copyright (c) Facebook, Inc. and its affiliates.
++ * All rights reserved.
++ *
++ * This source code is licensed under the BSD-style license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++#include <assert.h>
++#include <lasxintrin.h>
++#include <qnnpack/u8rmax.h>
++
++uint8_t pytorch_u8rmax_ukernel__lasx(size_t n, const uint8_t* x) {
++  assert(n != 0);
++  __m256i vmax = __lasx_xvreplgr2vr_b(0);
++  while (n >= 32) {
++    vmax = __lasx_xvmax_bu(vmax, __lasx_xvld(x, 0));
++    x += 32;
++    n -= 32;
++  }
++  vmax = __lasx_xvmax_bu(vmax, __lasx_xvbsrl_v(vmax, 8));
++  vmax = __lasx_xvmax_bu(vmax, __lasx_xvbsrl_v(vmax, 4));
++  vmax = __lasx_xvmax_bu(vmax, __lasx_xvbsrl_v(vmax, 2));
++  vmax = __lasx_xvmax_bu(vmax, __lasx_xvbsrl_v(vmax, 1));
++  uint8_t lanes[32];
++  __lasx_xvst(vmax, lanes, 0);
++  uint8_t max = lanes[0] > lanes[16] ? lanes[0] : lanes[16];
++  while (n-- != 0) {
++    const uint8_t v = *x++;
++    max = v > max ? v : max;
++  }
++  return max;
++}
+diff --git a/aten/src/ATen/native/quantized/cpu/qnnpack/src/u8rmax/lsx.c b/aten/src/ATen/native/quantized/cpu/qnnpack/src/u8rmax/lsx.c
+new file mode 100644
+index 0000000..4f52150
+--- /dev/null
++++ b/aten/src/ATen/native/quantized/cpu/qnnpack/src/u8rmax/lsx.c
+@@ -0,0 +1,31 @@
++/*
++ * Copyright (c) Facebook, Inc. and its affiliates.
++ * All rights reserved.
++ *
++ * This source code is licensed under the BSD-style license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++#include <assert.h>
++#include <lsxintrin.h>
++#include <qnnpack/u8rmax.h>
++
++uint8_t pytorch_u8rmax_ukernel__lsx(size_t n, const uint8_t* x) {
++  assert(n != 0);
++  __m128i vmax = __lsx_vreplgr2vr_b(0);
++  while (n >= 16) {
++    vmax = __lsx_vmax_bu(vmax, __lsx_vld(x, 0));
++    x += 16;
++    n -= 16;
++  }
++  vmax = __lsx_vmax_bu(vmax, __lsx_vbsrl_v(vmax, 8));
++  vmax = __lsx_vmax_bu(vmax, __lsx_vbsrl_v(vmax, 4));
++  vmax = __lsx_vmax_bu(vmax, __lsx_vbsrl_v(vmax, 2));
++  vmax = __lsx_vmax_bu(vmax, __lsx_vbsrl_v(vmax, 1));
++  uint8_t max = (uint8_t)__lsx_vpickve2gr_bu(vmax, 0);
++  while (n-- != 0) {
++    const uint8_t v = *x++;
++    max = v > max ? v : max;
++  }
++  return max;
++}
+diff --git a/aten/src/ATen/native/quantized/cpu/qnnpack/src/u8rmax/scalar.c b/aten/src/ATen/native/quantized/cpu/qnnpack/src/u8rmax/scalar.c
+new file mode 100644
+index 0000000..bb38a66
+--- /dev/null
++++ b/aten/src/ATen/native/quantized/cpu/qnnpack/src/u8rmax/scalar.c
+@@ -0,0 +1,20 @@
++/*
++ * Copyright (c) Facebook, Inc. and its affiliates.
++ * All rights reserved.
++ *
++ * This source code is licensed under the BSD-style license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++#include <assert.h>
++#include <qnnpack/u8rmax.h>
++
++uint8_t pytorch_u8rmax_ukernel__scalar(size_t n, const uint8_t* x) {
++  assert(n != 0);
++  uint8_t max = 0;
++  do {
++    const uint8_t v = *x++;
++    max = v > max ? v : max;
++  } while (--n != 0);
++  return max;
++}
+diff --git a/aten/src/ATen/native/quantized/cpu/qnnpack/src/x8zip/lasx.c b/aten/src/ATen/native/quantized/cpu/qnnpack/src/x8zip/lasx.c
+new file mode 100644
+index 0000000..b8384ee
+--- /dev/null
++++ b/aten/src/ATen/native/quantized/cpu/qnnpack/src/x8zip/lasx.c
+@@ -0,0 +1,67 @@
++/*
++ * Copyright (c) Facebook, Inc. and its affiliates.
++ * All rights reserved.
++ *
++ * This source code is licensed under the BSD-style license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++#include <assert.h>
++#include <string.h>
++#include <lasxintrin.h>
++#include <qnnpack/x8zip.h>
++
++static void zip(size_t n, size_t m, const uint8_t* input, uint8_t* output) {
++  assert(n != 0 && m != 0);
++  const __m256i zero = __lasx_xvreplgr2vr_w(0);
++  for (size_t g = 0; g < m; g += 4) {
++    const size_t groups = m - g < 4 ? m - g : 4;
++    size_t row = 0;
++    for (; row + 32 <= n; row += 32) {
++      const __m256i a = __lasx_xvld(input + g * n + row, 0);
++      const __m256i b = groups > 1 ? __lasx_xvld(input + (g + 1) * n + row, 0) : zero;
++      const __m256i c = groups > 2 ? __lasx_xvld(input + (g + 2) * n + row, 0) : zero;
++      const __m256i d = groups > 3 ? __lasx_xvld(input + (g + 3) * n + row, 0) : zero;
++      const __m256i ab_lo = __lasx_xvilvl_b(b, a);
++      const __m256i ab_hi = __lasx_xvilvh_b(b, a);
++      const __m256i cd_lo = __lasx_xvilvl_b(d, c);
++      const __m256i cd_hi = __lasx_xvilvh_b(d, c);
++      const __m256i p0 = __lasx_xvilvl_h(cd_lo, ab_lo);
++      const __m256i p1 = __lasx_xvilvh_h(cd_lo, ab_lo);
++      const __m256i p2 = __lasx_xvilvl_h(cd_hi, ab_hi);
++      const __m256i p3 = __lasx_xvilvh_h(cd_hi, ab_hi);
++      uint32_t packed[4][8];
++      __lasx_xvst(p0, packed[0], 0);
++      __lasx_xvst(p1, packed[1], 0);
++      __lasx_xvst(p2, packed[2], 0);
++      __lasx_xvst(p3, packed[3], 0);
++      for (size_t k = 0; k < 4; k++) {
++        for (size_t lane = 0; lane < 8; lane++) {
++          const size_t r = row + k * 4 + lane % 4 + (lane / 4) * 16;
++          memcpy(output + r * m + g, &packed[k][lane], groups);
++        }
++      }
++    }
++    for (; row < n; row++) {
++      for (size_t k = 0; k < groups; k++) {
++        output[row * m + g + k] = input[(g + k) * n + row];
++      }
++    }
++  }
++}
++
++void pytorch_qnnp_x8zip_x2__lasx(size_t n, const void* input, void* output) {
++  zip(n, 2, input, output);
++}
++
++void pytorch_qnnp_x8zip_x3__lasx(size_t n, const void* input, void* output) {
++  zip(n, 3, input, output);
++}
++
++void pytorch_qnnp_x8zip_x4__lasx(size_t n, const void* input, void* output) {
++  zip(n, 4, input, output);
++}
++
++void pytorch_qnnp_x8zip_xm__lasx(size_t n, size_t m, const void* input, void* output) {
++  zip(n, m, input, output);
++}
+diff --git a/aten/src/ATen/native/quantized/cpu/qnnpack/src/x8zip/lsx.c b/aten/src/ATen/native/quantized/cpu/qnnpack/src/x8zip/lsx.c
+new file mode 100644
+index 0000000..527a51a
+--- /dev/null
++++ b/aten/src/ATen/native/quantized/cpu/qnnpack/src/x8zip/lsx.c
+@@ -0,0 +1,67 @@
++/*
++ * Copyright (c) Facebook, Inc. and its affiliates.
++ * All rights reserved.
++ *
++ * This source code is licensed under the BSD-style license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++#include <assert.h>
++#include <string.h>
++#include <lsxintrin.h>
++#include <qnnpack/x8zip.h>
++
++static void zip(size_t n, size_t m, const uint8_t* input, uint8_t* output) {
++  assert(n != 0 && m != 0);
++  const __m128i zero = __lsx_vreplgr2vr_w(0);
++  for (size_t g = 0; g < m; g += 4) {
++    const size_t groups = m - g < 4 ? m - g : 4;
++    size_t row = 0;
++    for (; row + 16 <= n; row += 16) {
++      const __m128i a = __lsx_vld(input + g * n + row, 0);
++      const __m128i b = groups > 1 ? __lsx_vld(input + (g + 1) * n + row, 0) : zero;
++      const __m128i c = groups > 2 ? __lsx_vld(input + (g + 2) * n + row, 0) : zero;
++      const __m128i d = groups > 3 ? __lsx_vld(input + (g + 3) * n + row, 0) : zero;
++      const __m128i ab_lo = __lsx_vilvl_b(b, a);
++      const __m128i ab_hi = __lsx_vilvh_b(b, a);
++      const __m128i cd_lo = __lsx_vilvl_b(d, c);
++      const __m128i cd_hi = __lsx_vilvh_b(d, c);
++      const __m128i p0 = __lsx_vilvl_h(cd_lo, ab_lo);
++      const __m128i p1 = __lsx_vilvh_h(cd_lo, ab_lo);
++      const __m128i p2 = __lsx_vilvl_h(cd_hi, ab_hi);
++      const __m128i p3 = __lsx_vilvh_h(cd_hi, ab_hi);
++      uint32_t packed[4][4];
++      __lsx_vst(p0, packed[0], 0);
++      __lsx_vst(p1, packed[1], 0);
++      __lsx_vst(p2, packed[2], 0);
++      __lsx_vst(p3, packed[3], 0);
++      for (size_t k = 0; k < 4; k++) {
++        for (size_t lane = 0; lane < 4; lane++) {
++          const size_t r = row + k * 4 + lane % 4 + (lane / 4) * 16;
++          memcpy(output + r * m + g, &packed[k][lane], groups);
++        }
++      }
++    }
++    for (; row < n; row++) {
++      for (size_t k = 0; k < groups; k++) {
++        output[row * m + g + k] = input[(g + k) * n + row];
++      }
++    }
++  }
++}
++
++void pytorch_qnnp_x8zip_x2__lsx(size_t n, const void* input, void* output) {
++  zip(n, 2, input, output);
++}
++
++void pytorch_qnnp_x8zip_x3__lsx(size_t n, const void* input, void* output) {
++  zip(n, 3, input, output);
++}
++
++void pytorch_qnnp_x8zip_x4__lsx(size_t n, const void* input, void* output) {
++  zip(n, 4, input, output);
++}
++
++void pytorch_qnnp_x8zip_xm__lsx(size_t n, size_t m, const void* input, void* output) {
++  zip(n, m, input, output);
++}
+diff --git a/aten/src/ATen/native/quantized/cpu/qnnpack/test/q8avgpool.cc b/aten/src/ATen/native/quantized/cpu/qnnpack/test/q8avgpool.cc
+index 4bfeea1..f644535 100644
+--- a/aten/src/ATen/native/quantized/cpu/qnnpack/test/q8avgpool.cc
++++ b/aten/src/ATen/native/quantized/cpu/qnnpack/test/q8avgpool.cc
+@@ -1963,3 +1963,31 @@ TEST(Q8AVGPOOL_MP8x9P8Q__SSE2, small_n_with_s) {
+   }
+ }
+ #endif /* CPUINFO_ARCH_X86 || CPUINFO_ARCH_X86_64 */
++
++#if CPUINFO_ARCH_LOONGARCH64 && PYTORCH_QNNPACK_LOONGARCH_SX
++TEST(Q8AVGPOOL__LSX, native_tiles) {
++  if (!cpuinfo_initialize() || !cpuinfo_has_loongarch_lsx()) GTEST_SKIP();
++  for (size_t kc = 1; kc <= 32; kc++) {
++    for (size_t ks : {1, 3, 9, 10, 17, 25}) {
++      auto tester = AvgPoolMicrokernelTester().kr(8).mr(9).qr(8).kc(kc).kh(1).kw(ks).n(3).iterations(3);
++      if (kc < 8) tester.test(pytorch_q8avgpool_ukernel_up8xm__lsx);
++      else if (ks <= 9) tester.test(pytorch_q8avgpool_ukernel_up8x9__lsx);
++      else tester.test(pytorch_q8avgpool_ukernel_mp8x9p8q__lsx);
++    }
++  }
++}
++#endif
++
++#if CPUINFO_ARCH_LOONGARCH64 && PYTORCH_QNNPACK_LOONGARCH_ASX
++TEST(Q8AVGPOOL__LASX, native_tiles) {
++  if (!cpuinfo_initialize() || !cpuinfo_has_loongarch_lasx()) GTEST_SKIP();
++  for (size_t kc = 1; kc <= 32; kc++) {
++    for (size_t ks : {1, 3, 9, 10, 17, 25}) {
++      auto tester = AvgPoolMicrokernelTester().kr(8).mr(9).qr(8).kc(kc).kh(1).kw(ks).n(3).iterations(3);
++      if (kc < 8) tester.test(pytorch_q8avgpool_ukernel_up8xm__lasx);
++      else if (ks <= 9) tester.test(pytorch_q8avgpool_ukernel_up8x9__lasx);
++      else tester.test(pytorch_q8avgpool_ukernel_mp8x9p8q__lasx);
++    }
++  }
++}
++#endif
+diff --git a/aten/src/ATen/native/quantized/cpu/qnnpack/test/q8conv.cc b/aten/src/ATen/native/quantized/cpu/qnnpack/test/q8conv.cc
+index 2cc2efb..7fe6f6c 100644
+--- a/aten/src/ATen/native/quantized/cpu/qnnpack/test/q8conv.cc
++++ b/aten/src/ATen/native/quantized/cpu/qnnpack/test/q8conv.cc
+@@ -1082,3 +1082,31 @@ TEST(Q8CONV_4x4c2__SSE2, k_div_8_subtile) {
+   }
+ }
+ #endif
++
++#if CPUINFO_ARCH_LOONGARCH64 && PYTORCH_QNNPACK_LOONGARCH_SX
++TEST(Q8CONV_4x8__LSX, native_tiles) {
++  if (!cpuinfo_initialize() || !cpuinfo_has_loongarch_lsx()) GTEST_SKIP();
++  for (size_t m = 1; m <= 4; m++) {
++    for (size_t n = 1; n <= 8; n++) {
++      for (size_t k : {1, 3, 8, 15, 32}) {
++        GemmMicrokernelTester().mr(4).nr(8).np(8).kr(1).m(m).n(n).k(k).ks(3).aStride(k + 5).cStride(19).iterations(3)
++            .test(pytorch_q8conv_ukernel_4x8__lsx);
++      }
++    }
++  }
++}
++#endif
++
++#if CPUINFO_ARCH_LOONGARCH64 && PYTORCH_QNNPACK_LOONGARCH_ASX
++TEST(Q8CONV_4x8__LASX, native_tiles) {
++  if (!cpuinfo_initialize() || !cpuinfo_has_loongarch_lasx()) GTEST_SKIP();
++  for (size_t m = 1; m <= 4; m++) {
++    for (size_t n = 1; n <= 8; n++) {
++      for (size_t k : {1, 3, 8, 15, 32}) {
++        GemmMicrokernelTester().mr(4).nr(8).np(8).kr(1).m(m).n(n).k(k).ks(3).aStride(k + 5).cStride(19).iterations(3)
++            .test(pytorch_q8conv_ukernel_4x8__lasx);
++      }
++    }
++  }
++}
++#endif
+diff --git a/aten/src/ATen/native/quantized/cpu/qnnpack/test/q8dwconv.cc b/aten/src/ATen/native/quantized/cpu/qnnpack/test/q8dwconv.cc
+index f0ebc15..3311fe9 100644
+--- a/aten/src/ATen/native/quantized/cpu/qnnpack/test/q8dwconv.cc
++++ b/aten/src/ATen/native/quantized/cpu/qnnpack/test/q8dwconv.cc
+@@ -2559,3 +2559,95 @@ TEST(
+   }
+ }
+ #endif /* CPUINFO_ARCH_X86 || CPUINFO_ARCH_X86_64 */
++
++#if CPUINFO_ARCH_LOONGARCH64 && PYTORCH_QNNPACK_LOONGARCH_SX
++TEST(Q8DWCONV__LSX, native_tiles) {
++  if (!cpuinfo_initialize() || !cpuinfo_has_loongarch_lsx()) GTEST_SKIP();
++  for (size_t c = 1; c <= 32; c++) {
++    for (size_t w : {1, 3}) {
++      if (c * w == 1) continue;
++      auto up = DWConvMicrokernelTester().kernelHeight(3).kernelWidth(3).cr(8).channels(c).width(w).subsampling(2).iterations(3);
++      up.test(pytorch_q8dwconv_ukernel_up8x9__lsx);
++      up.test(pytorch_q8dwconv_ukernel_up8x9_per_channel__lsx, true);
++      auto mp = DWConvMicrokernelTester().kernelHeight(5).kernelWidth(5).cr(8).channels(c).width(w).subsampling(2).iterations(3);
++      mp.test(pytorch_q8dwconv_ukernel_mp8x25__lsx);
++      mp.test(pytorch_q8dwconv_ukernel_mp8x25_per_channel__lsx, true);
++    }
++  }
++}
++#endif
++
++#if CPUINFO_ARCH_LOONGARCH64 && PYTORCH_QNNPACK_LOONGARCH_ASX
++TEST(Q8DWCONV__LASX, native_tiles) {
++  if (!cpuinfo_initialize() || !cpuinfo_has_loongarch_lasx()) GTEST_SKIP();
++  for (size_t c = 1; c <= 32; c++) {
++    for (size_t w : {1, 3}) {
++      if (c * w == 1) continue;
++      auto up = DWConvMicrokernelTester().kernelHeight(3).kernelWidth(3).cr(8).channels(c).width(w).subsampling(2).iterations(3);
++      up.test(pytorch_q8dwconv_ukernel_up8x9__lasx);
++      up.test(pytorch_q8dwconv_ukernel_up8x9_per_channel__lasx, true);
++      auto mp = DWConvMicrokernelTester().kernelHeight(5).kernelWidth(5).cr(8).channels(c).width(w).subsampling(2).iterations(3);
++      mp.test(pytorch_q8dwconv_ukernel_mp8x25__lasx);
++      mp.test(pytorch_q8dwconv_ukernel_mp8x25_per_channel__lasx, true);
++    }
++  }
++}
++#endif
++
++#if CPUINFO_ARCH_LOONGARCH64
++static void test_loongarch_dwconv3d(pytorch_q8dwconv3d_mp_ukernel_function kernel) {
++  constexpr size_t width = 2, height = 2, k = 27;
++  for (size_t channels = 1; channels <= 33; channels++) {
++    const size_t packed_channels = (channels + 7) & -8;
++    const size_t stride = channels + 5;
++    std::vector<uint8_t> x(width * height * k * channels);
++    std::vector<uint8_t> w(channels * k);
++    std::vector<uint8_t> zp(channels + 8, 113);
++    std::vector<int32_t> bias(channels), scratch(packed_channels);
++    std::vector<float> scales(channels + 8, 0.007f);
++    std::vector<uint8_t> packed((4 + k) * packed_channels), y(width * height * stride, 0xA5);
++    std::vector<const uint8_t*> indirect(width * height * k);
++    for (size_t i = 0; i < x.size(); i++) x[i] = uint8_t(i * 73 + 19);
++    for (size_t i = 0; i < w.size(); i++) w[i] = uint8_t(i * 17 + 41);
++    for (size_t i = 0; i < channels; i++) {
++      bias[i] = int32_t(i * 31) - 111;
++      zp[i] = uint8_t(i * 37 + 13);
++      scales[i] = 0.003f + float(i) * 0.0007f;
++    }
++    for (size_t i = 0; i < indirect.size(); i++) indirect[i] = x.data() + i * channels;
++    for (size_t s = 0; s < 3; s++) {
++      const size_t offset = s == 0 ? 0 : (4 + 9 * s) * packed_channels;
++      pytorch_pack_q8dw_3d_w_dilation(3, 3, 3, channels, 8, 0, 3, 0, 3,
++          s, s + 1, w.data(), bias.data(), packed.data() + offset, s == 0);
++    }
++    const auto params = pytorch_qnnp_compute_conv_quantization_params(
++        127, zp.data(), scales.data(), 128, 3, 249);
++    kernel(channels, height, width, indirect.data(), packed.data(), scratch.data(),
++        y.data(), width * k * sizeof(void*), k * sizeof(void*), stride - channels, &params);
++    for (size_t i = 0; i < width * height; i++) {
++      for (size_t c = 0; c < channels; c++) {
++        int32_t a = bias[c];
++        for (size_t kx = 0; kx < 3; kx++) for (size_t ky = 0; ky < 3; ky++) for (size_t kz = 0; kz < 3; kz++) {
++          a += (int32_t(indirect[i * k + kx * 9 + ky * 3 + kz][c]) - 127) *
++              (int32_t(w[((c * 3 + kz) * 3 + ky) * 3 + kx]) - zp[c]);
++        }
++        const long expected = std::max(3L, std::min(249L, lrintf(float(a) * scales[c]) + 128L));
++        ASSERT_EQ(int(y[i * stride + c]), int(expected));
++      }
++      for (size_t c = channels; c < stride; c++) ASSERT_EQ(y[i * stride + c], 0xA5);
++    }
++  }
++}
++#endif
++#if CPUINFO_ARCH_LOONGARCH64 && PYTORCH_QNNPACK_LOONGARCH_SX
++TEST(Q8DWCONV_MP8x27__LSX, native_tiles) {
++  if (!cpuinfo_initialize() || !cpuinfo_has_loongarch_lsx()) GTEST_SKIP();
++  test_loongarch_dwconv3d(pytorch_q8dwconv_ukernel_mp8x27__lsx);
++}
++#endif
++#if CPUINFO_ARCH_LOONGARCH64 && PYTORCH_QNNPACK_LOONGARCH_ASX
++TEST(Q8DWCONV_MP8x27__LASX, native_tiles) {
++  if (!cpuinfo_initialize() || !cpuinfo_has_loongarch_lasx()) GTEST_SKIP();
++  test_loongarch_dwconv3d(pytorch_q8dwconv_ukernel_mp8x27__lasx);
++}
++#endif
+diff --git a/aten/src/ATen/native/quantized/cpu/qnnpack/test/q8gavgpool.cc b/aten/src/ATen/native/quantized/cpu/qnnpack/test/q8gavgpool.cc
+index 74a3d5a..c968ba7 100644
+--- a/aten/src/ATen/native/quantized/cpu/qnnpack/test/q8gavgpool.cc
++++ b/aten/src/ATen/native/quantized/cpu/qnnpack/test/q8gavgpool.cc
+@@ -1153,3 +1153,31 @@ TEST(Q8GAVGPOOL_UP8xM__SSE2, n_lt_8_with_y_min) {
+   }
+ }
+ #endif /* CPUINFO_ARCH_X86 || CPUINFO_ARCH_X86_64 */
++
++#if CPUINFO_ARCH_LOONGARCH64 && PYTORCH_QNNPACK_LOONGARCH_SX
++TEST(Q8GAVGPOOL__LSX, native_tiles) {
++  if (!cpuinfo_initialize() || !cpuinfo_has_loongarch_lsx()) GTEST_SKIP();
++  for (size_t n = 1; n <= 32; n++) {
++    for (size_t m : {1, 3, 7, 8, 14, 23}) {
++      auto tester = GAvgPoolMicrokernelTester().m(m).n(n).nr(8).xStride(n + 5).iterations(3);
++      if (n < 8) tester.test(pytorch_q8gavgpool_ukernel_up8xm__lsx);
++      else if (m <= 7) tester.test(pytorch_q8gavgpool_ukernel_up8x7__lsx);
++      else tester.test(pytorch_q8gavgpool_ukernel_mp8x7p7q__lsx);
++    }
++  }
++}
++#endif
++
++#if CPUINFO_ARCH_LOONGARCH64 && PYTORCH_QNNPACK_LOONGARCH_ASX
++TEST(Q8GAVGPOOL__LASX, native_tiles) {
++  if (!cpuinfo_initialize() || !cpuinfo_has_loongarch_lasx()) GTEST_SKIP();
++  for (size_t n = 1; n <= 32; n++) {
++    for (size_t m : {1, 3, 7, 8, 14, 23}) {
++      auto tester = GAvgPoolMicrokernelTester().m(m).n(n).nr(8).xStride(n + 5).iterations(3);
++      if (n < 8) tester.test(pytorch_q8gavgpool_ukernel_up8xm__lasx);
++      else if (m <= 7) tester.test(pytorch_q8gavgpool_ukernel_up8x7__lasx);
++      else tester.test(pytorch_q8gavgpool_ukernel_mp8x7p7q__lasx);
++    }
++  }
++}
++#endif
+diff --git a/aten/src/ATen/native/quantized/cpu/qnnpack/test/q8gemm.cc b/aten/src/ATen/native/quantized/cpu/qnnpack/test/q8gemm.cc
+index 479521d..62a3110 100644
+--- a/aten/src/ATen/native/quantized/cpu/qnnpack/test/q8gemm.cc
++++ b/aten/src/ATen/native/quantized/cpu/qnnpack/test/q8gemm.cc
+@@ -3868,3 +3868,35 @@ TEST(Q8GEMM_DQ_4x4c2__SSE2, k_div_8_subtile) {
+   }
+ }
+ #endif
++
++#if CPUINFO_ARCH_LOONGARCH64 && PYTORCH_QNNPACK_LOONGARCH_SX
++TEST(Q8GEMM_4x8__LSX, native_tiles) {
++  if (!cpuinfo_initialize() || !cpuinfo_has_loongarch_lsx()) GTEST_SKIP();
++  for (size_t m = 1; m <= 4; m++) {
++    for (size_t n = 1; n <= 8; n++) {
++      for (size_t k : {1, 3, 8, 15, 32}) {
++        if (n * k == 1 || m * k == 1) continue;
++        auto tester = GemmMicrokernelTester().mr(4).nr(8).np(8).kr(1).m(m).n(n).k(k).aStride(k + 5).cStride(19).iterations(3);
++        tester.test(pytorch_q8gemm_ukernel_4x8__lsx);
++        tester.test(pytorch_q8gemm_dq_ukernel_4x8__lsx);
++      }
++    }
++  }
++}
++#endif
++
++#if CPUINFO_ARCH_LOONGARCH64 && PYTORCH_QNNPACK_LOONGARCH_ASX
++TEST(Q8GEMM_4x8__LASX, native_tiles) {
++  if (!cpuinfo_initialize() || !cpuinfo_has_loongarch_lasx()) GTEST_SKIP();
++  for (size_t m = 1; m <= 4; m++) {
++    for (size_t n = 1; n <= 8; n++) {
++      for (size_t k : {1, 3, 8, 15, 32}) {
++        if (n * k == 1 || m * k == 1) continue;
++        auto tester = GemmMicrokernelTester().mr(4).nr(8).np(8).kr(1).m(m).n(n).k(k).aStride(k + 5).cStride(19).iterations(3);
++        tester.test(pytorch_q8gemm_ukernel_4x8__lasx);
++        tester.test(pytorch_q8gemm_dq_ukernel_4x8__lasx);
++      }
++    }
++  }
++}
++#endif
+diff --git a/aten/src/ATen/native/quantized/cpu/qnnpack/test/q8gemm_sparse.cc b/aten/src/ATen/native/quantized/cpu/qnnpack/test/q8gemm_sparse.cc
+index fb8ed12..bc69a9c 100644
+--- a/aten/src/ATen/native/quantized/cpu/qnnpack/test/q8gemm_sparse.cc
++++ b/aten/src/ATen/native/quantized/cpu/qnnpack/test/q8gemm_sparse.cc
+@@ -1566,3 +1566,71 @@ TEST(Q8GEMM_8x4c1x4__SSE2, packedA_k_div_8_subtile) {
+ }
+ 
+ #endif
++
++#if CPUINFO_ARCH_LOONGARCH64 && PYTORCH_QNNPACK_LOONGARCH_SX
++TEST(Q8GEMM_SPARSE_8x4__LSX, native_tiles) {
++  if (!cpuinfo_initialize() || !cpuinfo_has_loongarch_lsx()) GTEST_SKIP();
++  for (size_t m = 1; m <= 8; m++) {
++    for (size_t n = 1; n <= 4; n++) {
++      for (size_t k : {1, 3, 8, 15, 32}) {
++        if (n * k == 1) continue;
++        auto tester = GemmBlockSparseMicrokernelTester().mr(8).nr(4).m(m).n(n).k(k).rowBlockSize(1).colBlockSize(4).iterations(3);
++        tester.test_packed<uint32_t>(pytorch_q8gemm_sparse_packA_ukernel_8x4__lsx, pytorch_q8gemm_dq_sparse_1x4_ukernel_8x4_packedA_w32__lsx);
++        tester.test_packed<uint16_t>(pytorch_q8gemm_sparse_packA_ukernel_8x4__lsx, pytorch_q8gemm_dq_sparse_1x4_ukernel_8x4_packedA_w16__lsx);
++        tester.test_packed<uint8_t>(pytorch_q8gemm_sparse_packA_ukernel_8x4__lsx, pytorch_q8gemm_dq_sparse_1x4_ukernel_8x4_packedA_w8__lsx);
++      }
++    }
++  }
++}
++#endif
++
++#if CPUINFO_ARCH_LOONGARCH64 && PYTORCH_QNNPACK_LOONGARCH_ASX
++TEST(Q8GEMM_SPARSE_8x4__LASX, native_tiles) {
++  if (!cpuinfo_initialize() || !cpuinfo_has_loongarch_lasx()) GTEST_SKIP();
++  for (size_t m = 1; m <= 8; m++) {
++    for (size_t n = 1; n <= 4; n++) {
++      for (size_t k : {1, 3, 8, 15, 32}) {
++        if (n * k == 1) continue;
++        auto tester = GemmBlockSparseMicrokernelTester().mr(8).nr(4).m(m).n(n).k(k).rowBlockSize(1).colBlockSize(4).iterations(3);
++        tester.test_packed<uint32_t>(pytorch_q8gemm_sparse_packA_ukernel_8x4__lasx, pytorch_q8gemm_dq_sparse_1x4_ukernel_8x4_packedA_w32__lasx);
++        tester.test_packed<uint16_t>(pytorch_q8gemm_sparse_packA_ukernel_8x4__lasx, pytorch_q8gemm_dq_sparse_1x4_ukernel_8x4_packedA_w16__lasx);
++        tester.test_packed<uint8_t>(pytorch_q8gemm_sparse_packA_ukernel_8x4__lasx, pytorch_q8gemm_dq_sparse_1x4_ukernel_8x4_packedA_w8__lasx);
++      }
++    }
++  }
++}
++#endif
++
++#if CPUINFO_ARCH_LOONGARCH64 && PYTORCH_QNNPACK_LOONGARCH_SX
++TEST(Q8GEMM_SPARSE_8x8__LSX, native_tiles) {
++  if (!cpuinfo_initialize() || !cpuinfo_has_loongarch_lsx()) GTEST_SKIP();
++  for (size_t m = 1; m <= 8; m++) {
++    for (size_t n = 1; n <= 8; n++) {
++      for (size_t k : {1, 3, 8, 15, 32}) {
++        if (n * k == 1) continue;
++        auto tester = GemmBlockSparseMicrokernelTester().mr(8).nr(8).m(m).n(n).k(k).rowBlockSize(8).colBlockSize(1).iterations(3);
++        tester.test_packed<uint32_t>(pytorch_q8gemm_sparse_packA_ukernel_8x4__lsx, pytorch_q8gemm_dq_sparse_8x1_ukernel_8x8_packedA_w32__lsx);
++        tester.test_packed<uint16_t>(pytorch_q8gemm_sparse_packA_ukernel_8x4__lsx, pytorch_q8gemm_dq_sparse_8x1_ukernel_8x8_packedA_w16__lsx);
++        tester.test_packed<uint8_t>(pytorch_q8gemm_sparse_packA_ukernel_8x4__lsx, pytorch_q8gemm_dq_sparse_8x1_ukernel_8x8_packedA_w8__lsx);
++      }
++    }
++  }
++}
++#endif
++
++#if CPUINFO_ARCH_LOONGARCH64 && PYTORCH_QNNPACK_LOONGARCH_ASX
++TEST(Q8GEMM_SPARSE_8x8__LASX, native_tiles) {
++  if (!cpuinfo_initialize() || !cpuinfo_has_loongarch_lasx()) GTEST_SKIP();
++  for (size_t m = 1; m <= 8; m++) {
++    for (size_t n = 1; n <= 8; n++) {
++      for (size_t k : {1, 3, 8, 15, 32}) {
++        if (n * k == 1) continue;
++        auto tester = GemmBlockSparseMicrokernelTester().mr(8).nr(8).m(m).n(n).k(k).rowBlockSize(8).colBlockSize(1).iterations(3);
++        tester.test_packed<uint32_t>(pytorch_q8gemm_sparse_packA_ukernel_8x4__lasx, pytorch_q8gemm_dq_sparse_8x1_ukernel_8x8_packedA_w32__lasx);
++        tester.test_packed<uint16_t>(pytorch_q8gemm_sparse_packA_ukernel_8x4__lasx, pytorch_q8gemm_dq_sparse_8x1_ukernel_8x8_packedA_w16__lasx);
++        tester.test_packed<uint8_t>(pytorch_q8gemm_sparse_packA_ukernel_8x4__lasx, pytorch_q8gemm_dq_sparse_8x1_ukernel_8x8_packedA_w8__lasx);
++      }
++    }
++  }
++}
++#endif
+diff --git a/aten/src/ATen/native/quantized/cpu/qnnpack/test/q8vadd.cc b/aten/src/ATen/native/quantized/cpu/qnnpack/test/q8vadd.cc
+index 8d5a5a8..f94de11 100644
+--- a/aten/src/ATen/native/quantized/cpu/qnnpack/test/q8vadd.cc
++++ b/aten/src/ATen/native/quantized/cpu/qnnpack/test/q8vadd.cc
+@@ -155,6 +155,158 @@ TEST(Q8VADD__SSE2, qmax) {
+ }
+ #endif /* CPUINFO_ARCH_X86 || CPUINFO_ARCH_X86_64 */
+ 
++#if CPUINFO_ARCH_LOONGARCH64
++struct LoongArchVAddKernel {
++  const char* name;
++  pytorch_q8vadd_ukernel_function kernel;
++  bool (*supported)();
++};
++class Q8VADD__LOONGARCH : public testing::TestWithParam<LoongArchVAddKernel> {
++ protected:
++  void SetUp() override {
++    if (!cpuinfo_initialize() || !GetParam().supported()) GTEST_SKIP();
++  }
++};
++static const LoongArchVAddKernel loongarch_vadd_kernels[] = {
++    {"scalar", pytorch_q8vadd_ukernel__scalar, []() { return true; }},
++#if PYTORCH_QNNPACK_LOONGARCH_SX
++    {"lsx", pytorch_q8vadd_ukernel__lsx, cpuinfo_has_loongarch_lsx},
++#endif
++#if PYTORCH_QNNPACK_LOONGARCH_ASX
++    {"lasx", pytorch_q8vadd_ukernel__lasx, cpuinfo_has_loongarch_lasx},
++#endif
++};
++INSTANTIATE_TEST_SUITE_P(
++    Native, Q8VADD__LOONGARCH, testing::ValuesIn(loongarch_vadd_kernels),
++    [](const testing::TestParamInfo<LoongArchVAddKernel>& info) {
++      return info.param.name;
++    });
++
++TEST_P(Q8VADD__LOONGARCH, n_eq_8) {
++  VAddMicrokernelTester().n(8).test(GetParam().kernel);
++}
++
++TEST_P(Q8VADD__LOONGARCH, n_div_8) {
++  for (size_t n = 8; n < 128; n += 24) {
++    VAddMicrokernelTester().n(n).test(GetParam().kernel);
++  }
++}
++
++TEST_P(Q8VADD__LOONGARCH, n_gt_8) {
++  for (size_t n = 9; n < 16; n++) {
++    VAddMicrokernelTester().n(n).test(GetParam().kernel);
++  }
++}
++
++TEST_P(Q8VADD__LOONGARCH, n_lt_8) {
++  for (size_t n = 1; n < 8; n++) {
++    VAddMicrokernelTester().n(n).test(GetParam().kernel);
++  }
++}
++
++TEST_P(Q8VADD__LOONGARCH, inplace_a) {
++  for (size_t n = 1; n < 128; n += 11) {
++    VAddMicrokernelTester().iterations(1).n(n).inplaceA(true).test(
++        GetParam().kernel);
++  }
++}
++
++TEST_P(Q8VADD__LOONGARCH, inplace_b) {
++  for (size_t n = 1; n < 128; n += 11) {
++    VAddMicrokernelTester().iterations(1).n(n).inplaceB(true).test(
++        GetParam().kernel);
++  }
++}
++
++TEST_P(Q8VADD__LOONGARCH, inplace_a_and_b) {
++  for (size_t n = 1; n < 128; n += 11) {
++    VAddMicrokernelTester()
++        .iterations(1)
++        .n(n)
++        .inplaceA(true)
++        .inplaceB(true)
++        .test(GetParam().kernel);
++  }
++}
++
++TEST_P(Q8VADD__LOONGARCH, a_scale) {
++  for (size_t n = 1; n < 128; n += 11) {
++    for (float aScale = 1.0e-2; aScale < 1.0e+2; aScale *= 1.7f) {
++      VAddMicrokernelTester().iterations(1).n(n).aScale(aScale).test(
++          GetParam().kernel);
++    }
++  }
++}
++
++TEST_P(Q8VADD__LOONGARCH, b_scale) {
++  for (size_t n = 1; n < 128; n += 11) {
++    for (float bScale = 1.0e-2; bScale < 1.0e+2; bScale *= 1.7f) {
++      VAddMicrokernelTester().iterations(1).n(n).bScale(bScale).test(
++          GetParam().kernel);
++    }
++  }
++}
++
++TEST_P(Q8VADD__LOONGARCH, y_scale) {
++  for (size_t n = 1; n < 128; n += 11) {
++    for (float yScale = 1.0e-2; yScale < 1.0e+2; yScale *= 1.7f) {
++      VAddMicrokernelTester().iterations(1).n(n).yScale(yScale).test(
++          GetParam().kernel);
++    }
++  }
++}
++
++TEST_P(Q8VADD__LOONGARCH, a_zero_point) {
++  for (size_t n = 1; n < 128; n += 11) {
++    for (int32_t aZeroPoint = 0; aZeroPoint <= 255; aZeroPoint += 51) {
++      VAddMicrokernelTester()
++          .iterations(1)
++          .n(n)
++          .aZeroPoint(uint8_t(aZeroPoint))
++          .test(GetParam().kernel);
++    }
++  }
++}
++
++TEST_P(Q8VADD__LOONGARCH, b_zero_point) {
++  for (size_t n = 1; n < 128; n += 11) {
++    for (int32_t bZeroPoint = 0; bZeroPoint <= 255; bZeroPoint += 51) {
++      VAddMicrokernelTester()
++          .iterations(1)
++          .n(n)
++          .bZeroPoint(uint8_t(bZeroPoint))
++          .test(GetParam().kernel);
++    }
++  }
++}
++
++TEST_P(Q8VADD__LOONGARCH, y_zero_point) {
++  for (size_t n = 1; n < 128; n += 11) {
++    for (int32_t yZeroPoint = 0; yZeroPoint <= 255; yZeroPoint += 51) {
++      VAddMicrokernelTester()
++          .iterations(1)
++          .n(n)
++          .yZeroPoint(uint8_t(yZeroPoint))
++          .test(GetParam().kernel);
++    }
++  }
++}
++
++TEST_P(Q8VADD__LOONGARCH, qmin) {
++  for (size_t n = 1; n < 128; n += 11) {
++    VAddMicrokernelTester().iterations(1).n(n).qmin(128).test(
++        GetParam().kernel);
++  }
++}
++
++TEST_P(Q8VADD__LOONGARCH, qmax) {
++  for (size_t n = 1; n < 128; n += 11) {
++    VAddMicrokernelTester().iterations(1).n(n).qmax(128).test(
++        GetParam().kernel);
++  }
++}
++#endif
++
+ #if CPUINFO_ARCH_ARM || CPUINFO_ARCH_ARM64
+ TEST(Q8VADD__NEON, n_eq_8) {
+   TEST_REQUIRES_ARM_NEON;
+diff --git a/aten/src/ATen/native/quantized/cpu/qnnpack/test/u8clamp.cc b/aten/src/ATen/native/quantized/cpu/qnnpack/test/u8clamp.cc
+index 3506b45..738dd7a 100644
+--- a/aten/src/ATen/native/quantized/cpu/qnnpack/test/u8clamp.cc
++++ b/aten/src/ATen/native/quantized/cpu/qnnpack/test/u8clamp.cc
+@@ -125,3 +125,42 @@ TEST(U8CLAMP__SSE2, qmax) {
+   }
+ }
+ #endif /* CPUINFO_ARCH_X86 || CPUINFO_ARCH_X86_64 */
++
++#if CPUINFO_ARCH_LOONGARCH64
++struct LoongArchClampKernel {
++  const char* name;
++  pytorch_u8clamp_ukernel_function fn;
++  bool (*supported)();
++};
++class U8CLAMP__LOONGARCH : public testing::TestWithParam<LoongArchClampKernel> {
++ public:
++  void SetUp() override {
++    if (!cpuinfo_initialize() || !GetParam().supported()) GTEST_SKIP();
++  }
++};
++static const LoongArchClampKernel loongarch_clamp_kernels[] = {
++    {"Scalar", pytorch_u8clamp_ukernel__scalar, [] { return true; }},
++#if PYTORCH_QNNPACK_LOONGARCH_SX
++    {"LSX", pytorch_u8clamp_ukernel__lsx, cpuinfo_has_loongarch_lsx},
++#endif
++#if PYTORCH_QNNPACK_LOONGARCH_ASX
++    {"LASX", pytorch_u8clamp_ukernel__lasx, cpuinfo_has_loongarch_lasx},
++#endif
++};
++INSTANTIATE_TEST_SUITE_P(Native, U8CLAMP__LOONGARCH,
++    testing::ValuesIn(loongarch_clamp_kernels),
++    [](const testing::TestParamInfo<LoongArchClampKernel>& p) { return p.param.name; });
++TEST_P(U8CLAMP__LOONGARCH, lengths) {
++  for (size_t n = 1; n <= 128; n++) {
++    ClampMicrokernelTester().n(n).test(GetParam().fn);
++  }
++}
++TEST_P(U8CLAMP__LOONGARCH, bounds_and_inplace) {
++  for (size_t n = 1; n <= 128; n += 5) {
++    for (uint32_t q = 0; q <= 255; q += 15) {
++      ClampMicrokernelTester().iterations(1).n(n).qmin(q).inplace(true).test(GetParam().fn);
++      ClampMicrokernelTester().iterations(1).n(n).qmax(q).inplace(true).test(GetParam().fn);
++    }
++  }
++}
++#endif
+diff --git a/aten/src/ATen/native/quantized/cpu/qnnpack/test/u8maxpool.cc b/aten/src/ATen/native/quantized/cpu/qnnpack/test/u8maxpool.cc
+index f73c428..0eca790 100644
+--- a/aten/src/ATen/native/quantized/cpu/qnnpack/test/u8maxpool.cc
++++ b/aten/src/ATen/native/quantized/cpu/qnnpack/test/u8maxpool.cc
+@@ -1537,3 +1537,49 @@ TEST(U8MAXPOOL_16x9P8Q__SSE2, small_n_with_s) {
+   }
+ }
+ #endif /* CPUINFO_ARCH_X86 || CPUINFO_ARCH_X86_64 */
++
++#if CPUINFO_ARCH_LOONGARCH64
++struct LoongArchMaxPoolKernel {
++  const char* name;
++  pytorch_u8maxpool_ukernel_function small, large;
++  bool (*supported)();
++};
++class U8MAXPOOL__LOONGARCH : public testing::TestWithParam<LoongArchMaxPoolKernel> {
++ public:
++  void SetUp() override {
++    if (!cpuinfo_initialize() || !GetParam().supported()) GTEST_SKIP();
++  }
++};
++static const LoongArchMaxPoolKernel loongarch_maxpool_kernels[] = {
++    {"Scalar", pytorch_u8maxpool_ukernel_sub16__scalar, pytorch_u8maxpool_ukernel_16x9p8q__scalar, [] { return true; }},
++#if PYTORCH_QNNPACK_LOONGARCH_SX
++    {"LSX", pytorch_u8maxpool_ukernel_sub16__lsx, pytorch_u8maxpool_ukernel_16x9p8q__lsx, cpuinfo_has_loongarch_lsx},
++#endif
++#if PYTORCH_QNNPACK_LOONGARCH_ASX
++    {"LASX", pytorch_u8maxpool_ukernel_sub16__lasx, pytorch_u8maxpool_ukernel_16x9p8q__lasx, cpuinfo_has_loongarch_lasx},
++#endif
++};
++INSTANTIATE_TEST_SUITE_P(Native, U8MAXPOOL__LOONGARCH,
++    testing::ValuesIn(loongarch_maxpool_kernels),
++    [](const testing::TestParamInfo<LoongArchMaxPoolKernel>& p) { return p.param.name; });
++TEST_P(U8MAXPOOL__LOONGARCH, channel_pool_sizes) {
++  for (size_t kc = 1; kc <= 80; kc++) {
++    for (size_t ks : {1, 2, 8, 9, 10, 17, 18, 25}) {
++      MaxPoolMicrokernelTester().kr(16).mr(9).qr(8).kc(kc).kh(ks).kw(1)
++          .iterations(2).test(kc < 16 ? GetParam().small : GetParam().large);
++    }
++  }
++}
++TEST_P(U8MAXPOOL__LOONGARCH, strides_and_clamp) {
++  for (size_t kc : {1, 7, 15, 16, 17, 31, 32, 33, 65}) {
++    for (size_t ks : {2, 3, 5}) {
++      for (size_t stride : {1, 2, 3}) {
++        MaxPoolMicrokernelTester().kr(16).mr(9).qr(8).kc(kc).kh(ks).kw(ks)
++            .n(3).s(stride).xStride(kc+7).yStride(kc+11)
++            .qmin(31).qmax(192).iterations(3)
++            .test(kc < 16 ? GetParam().small : GetParam().large);
++      }
++    }
++  }
++}
++#endif
+diff --git a/aten/src/ATen/native/quantized/cpu/qnnpack/test/u8rmax.cc b/aten/src/ATen/native/quantized/cpu/qnnpack/test/u8rmax.cc
+index 60628d8..a258e26 100644
+--- a/aten/src/ATen/native/quantized/cpu/qnnpack/test/u8rmax.cc
++++ b/aten/src/ATen/native/quantized/cpu/qnnpack/test/u8rmax.cc
+@@ -69,3 +69,63 @@ TEST(U8RMAX__SSE2, n_gt_16) {
+   }
+ }
+ #endif /* CPUINFO_ARCH_X86 || CPUINFO_ARCH_X86_64 */
++
++#if CPUINFO_ARCH_LOONGARCH64
++TEST(U8RMAX__SCALAR, n_lt_16) {
++  for (size_t n = 1; n < 16; n++) {
++    RMaxMicrokernelTester().n(n).test(pytorch_u8rmax_ukernel__scalar);
++  }
++}
++TEST(U8RMAX__SCALAR, n_div_16) {
++  for (size_t n = 16; n <= 128; n += 16) {
++    RMaxMicrokernelTester().n(n).test(pytorch_u8rmax_ukernel__scalar);
++  }
++}
++TEST(U8RMAX__SCALAR, n_gt_16) {
++  for (size_t n = 16+1; n < 16*3; n++) {
++    RMaxMicrokernelTester().n(n).test(pytorch_u8rmax_ukernel__scalar);
++  }
++}
++#endif
++
++#if CPUINFO_ARCH_LOONGARCH64 && PYTORCH_QNNPACK_LOONGARCH_SX
++TEST(U8RMAX__LSX, n_lt_16) {
++  if (!cpuinfo_initialize() || !cpuinfo_has_loongarch_lsx()) GTEST_SKIP();
++  for (size_t n = 1; n < 16; n++) {
++    RMaxMicrokernelTester().n(n).test(pytorch_u8rmax_ukernel__lsx);
++  }
++}
++TEST(U8RMAX__LSX, n_div_16) {
++  if (!cpuinfo_initialize() || !cpuinfo_has_loongarch_lsx()) GTEST_SKIP();
++  for (size_t n = 16; n <= 128; n += 16) {
++    RMaxMicrokernelTester().n(n).test(pytorch_u8rmax_ukernel__lsx);
++  }
++}
++TEST(U8RMAX__LSX, n_gt_16) {
++  if (!cpuinfo_initialize() || !cpuinfo_has_loongarch_lsx()) GTEST_SKIP();
++  for (size_t n = 16+1; n < 16*3; n++) {
++    RMaxMicrokernelTester().n(n).test(pytorch_u8rmax_ukernel__lsx);
++  }
++}
++#endif
++
++#if CPUINFO_ARCH_LOONGARCH64 && PYTORCH_QNNPACK_LOONGARCH_ASX
++TEST(U8RMAX__LASX, n_lt_32) {
++  if (!cpuinfo_initialize() || !cpuinfo_has_loongarch_lasx()) GTEST_SKIP();
++  for (size_t n = 1; n < 32; n++) {
++    RMaxMicrokernelTester().n(n).test(pytorch_u8rmax_ukernel__lasx);
++  }
++}
++TEST(U8RMAX__LASX, n_div_32) {
++  if (!cpuinfo_initialize() || !cpuinfo_has_loongarch_lasx()) GTEST_SKIP();
++  for (size_t n = 32; n <= 128; n += 32) {
++    RMaxMicrokernelTester().n(n).test(pytorch_u8rmax_ukernel__lasx);
++  }
++}
++TEST(U8RMAX__LASX, n_gt_32) {
++  if (!cpuinfo_initialize() || !cpuinfo_has_loongarch_lasx()) GTEST_SKIP();
++  for (size_t n = 32+1; n < 32*3; n++) {
++    RMaxMicrokernelTester().n(n).test(pytorch_u8rmax_ukernel__lasx);
++  }
++}
++#endif
+diff --git a/aten/src/ATen/native/quantized/cpu/qnnpack/test/x8zip.cc b/aten/src/ATen/native/quantized/cpu/qnnpack/test/x8zip.cc
+index 50ff4ee..33e821b 100644
+--- a/aten/src/ATen/native/quantized/cpu/qnnpack/test/x8zip.cc
++++ b/aten/src/ATen/native/quantized/cpu/qnnpack/test/x8zip.cc
+@@ -348,3 +348,27 @@ TEST(X8ZIP_XM__SSE2, n_lt_16) {
+   }
+ }
+ #endif
++
++#if CPUINFO_ARCH_LOONGARCH64 && PYTORCH_QNNPACK_LOONGARCH_SX
++TEST(X8ZIP__LSX, native_tiles) {
++  if (!cpuinfo_initialize() || !cpuinfo_has_loongarch_lsx()) GTEST_SKIP();
++  for (size_t n = 1; n <= 64; n++) {
++    ZipMicrokernelTester().n(n).g(2).iterations(3).test(pytorch_qnnp_x8zip_x2__lsx);
++    ZipMicrokernelTester().n(n).g(3).iterations(3).test(pytorch_qnnp_x8zip_x3__lsx);
++    ZipMicrokernelTester().n(n).g(4).iterations(3).test(pytorch_qnnp_x8zip_x4__lsx);
++    for (size_t g = 4; g <= 9; g++) ZipMicrokernelTester().n(n).g(g).iterations(3).test(pytorch_qnnp_x8zip_xm__lsx);
++  }
++}
++#endif
++
++#if CPUINFO_ARCH_LOONGARCH64 && PYTORCH_QNNPACK_LOONGARCH_ASX
++TEST(X8ZIP__LASX, native_tiles) {
++  if (!cpuinfo_initialize() || !cpuinfo_has_loongarch_lasx()) GTEST_SKIP();
++  for (size_t n = 1; n <= 64; n++) {
++    ZipMicrokernelTester().n(n).g(2).iterations(3).test(pytorch_qnnp_x8zip_x2__lasx);
++    ZipMicrokernelTester().n(n).g(3).iterations(3).test(pytorch_qnnp_x8zip_x3__lasx);
++    ZipMicrokernelTester().n(n).g(4).iterations(3).test(pytorch_qnnp_x8zip_x4__lasx);
++    for (size_t g = 4; g <= 9; g++) ZipMicrokernelTester().n(n).g(g).iterations(3).test(pytorch_qnnp_x8zip_xm__lasx);
++  }
++}
++#endif
+diff --git a/caffe2/CMakeLists.txt b/caffe2/CMakeLists.txt
+index b31d732..2b21bf2 100644
+--- a/caffe2/CMakeLists.txt
++++ b/caffe2/CMakeLists.txt
+@@ -961,6 +961,22 @@ if(USE_ROCM)
+   # Use CXX linker (clang-cl) which handles MSVC-style link flags natively.
+   # HIP device code is compiled with -fno-gpu-rdc so no device link step needed.
+   set_target_properties(torch_hip PROPERTIES LINKER_LANGUAGE CXX)
++  if(CMAKE_SYSTEM_PROCESSOR STREQUAL "loongarch64" AND
++     CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
++    # The HIP compiler emits compiler-rt bf16 conversion libcalls on LoongArch.
++    # The GNU CXX driver links libgcc instead, which does not provide them.
++    # Use the HIP compiler's host builtins archive rather than implementing
++    # our own compiler-specific ABI or requiring a runtime preload.
++    execute_process(
++      COMMAND "${CMAKE_HIP_COMPILER}" --rtlib=compiler-rt --print-libgcc-file-name
++      OUTPUT_VARIABLE _hip_host_builtins
++      OUTPUT_STRIP_TRAILING_WHITESPACE
++      COMMAND_ERROR_IS_FATAL ANY)
++    if(NOT EXISTS "${_hip_host_builtins}")
++      message(FATAL_ERROR "HIP host compiler-rt builtins not found: ${_hip_host_builtins}")
++    endif()
++    target_link_libraries(torch_hip PRIVATE "${_hip_host_builtins}")
++  endif()
+   if(USE_FLASH_ATTENTION OR USE_MEM_EFF_ATTENTION)
+     target_link_libraries(torch_hip PRIVATE __caffe2_aotriton)
+   endif()
+@@ -2069,6 +2085,9 @@ if(BUILD_TEST)
+         set_target_properties(${test_name} PROPERTIES
+           LINKER_LANGUAGE CXX
+           HIP_ARCHITECTURES "${PYTORCH_ROCM_ARCH}")
++        if(_hip_host_builtins)
++          target_link_libraries(${test_name} "${_hip_host_builtins}")
++        endif()
+       else()
+         add_executable(${test_name} "${test_src}")
+       endif()
+diff --git a/cmake/Dependencies.cmake b/cmake/Dependencies.cmake
+index bb30688..1e49769 100644
+--- a/cmake/Dependencies.cmake
++++ b/cmake/Dependencies.cmake
+@@ -346,7 +346,7 @@ if(USE_PYTORCH_QNNPACK OR USE_XNNPACK)
+         "Turn this warning off by USE_{Q/X}NNPACK=OFF.")
+       set(DISABLE_NNPACK_AND_FAMILY ON)
+     endif()
+-    if(NOT IOS AND NOT (CMAKE_SYSTEM_PROCESSOR MATCHES "^(i686|AMD64|x86_64|armv[0-9].*|arm64|aarch64)$"))
++    if(NOT IOS AND NOT (CMAKE_SYSTEM_PROCESSOR MATCHES "^(i686|AMD64|x86_64|armv[0-9].*|arm64|aarch64|loongarch64)$"))
+       message(WARNING
+         "Target architecture \"${CMAKE_SYSTEM_PROCESSOR}\" is not supported in {Q/X}NNPACK. "
+         "Supported architectures are x86, x86-64, ARM, and ARM64. "
+diff --git a/cmake/External/aotriton.cmake b/cmake/External/aotriton.cmake
+index eabbfbc..7a88899 100644
+--- a/cmake/External/aotriton.cmake
++++ b/cmake/External/aotriton.cmake
+@@ -306,8 +306,9 @@ if(NOT __AOTRITON_INCLUDED)
+   else()
+     set(__AOTRITON_SYSTEM_ROCM "${HIP_VERSION_MAJOR}.${HIP_VERSION_MINOR}")
+     list(FIND __AOTRITON_ROCM_LIST "rocm${__AOTRITON_SYSTEM_ROCM}" __AOTRITON_RUNTIME_INDEX)
+-    # Always build aotriton runtime from source on Windows due to lack of pre-built binaries
+-    if(${__AOTRITON_RUNTIME_INDEX} LESS 0 OR WIN32)
++    # The published runtime archives are x86_64 Linux only. Build the
++    # host runtime from source on other platforms; GPU images are portable.
++    if(${__AOTRITON_RUNTIME_INDEX} LESS 0 OR WIN32 OR NOT __AOTRITON_ARCH STREQUAL "x86_64")
+       message(STATUS "Cannot find AOTriton runtime for ROCM ${__AOTRITON_SYSTEM_ROCM}. \
+       Build runtime from source")
+       aotriton_build_from_source(ON aotriton_runtime)
+diff --git a/cmake/Modules/FindMKLDNN.cmake b/cmake/Modules/FindMKLDNN.cmake
+index 68dab5f..2e8247f 100644
+--- a/cmake/Modules/FindMKLDNN.cmake
++++ b/cmake/Modules/FindMKLDNN.cmake
+@@ -113,7 +113,7 @@ IF(NOT MKLDNN_FOUND)
+   ENDIF(NOT APPLE AND NOT WIN32)
+ 
+   IF(EXISTS "${MKLDNN_ROOT}/include/oneapi/dnnl/dnnl_ukernel.hpp")
+-    IF(CPU_POWER OR CPU_RISCV)
++    IF(CPU_POWER OR CPU_RISCV OR CPU_LOONGARCH64)
+       SET(DNNL_EXPERIMENTAL_UKERNEL OFF CACHE BOOL "" FORCE)
+     ELSE()
+       MESSAGE("-- Will build oneDNN UKERNEL")

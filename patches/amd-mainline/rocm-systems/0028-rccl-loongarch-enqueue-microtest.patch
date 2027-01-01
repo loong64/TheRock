@@ -1,0 +1,21 @@
+From 94725a6631b416d2b0080cad822255f1ac6b16d3 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?=E5=90=B4=E5=B0=8F=E7=99=BD?= <296015668@qq.com>
+Date: Tue, 29 Dec 2026 11:01:55 +0800
+Subject: [PATCH] rccl: allow section GC in the LoongArch enqueue microtest
+
+---
+diff --git a/projects/rccl/test/host/CMakeLists.txt b/projects/rccl/test/host/CMakeLists.txt
+index f55073b7ba7..d4c3fc826a1 100644
+--- a/projects/rccl/test/host/CMakeLists.txt
++++ b/projects/rccl/test/host/CMakeLists.txt
+@@ -983,6 +983,10 @@ set(_enq_common_args
+     ENQUEUE_CC_PATH="${RCCL_HOST_HIPIFY_DIR}/src/enqueue/enqueue.cc"
+   CATEGORIES_YAML "${CMAKE_CURRENT_SOURCE_DIR}/../test_categories_micro_enqueue.yaml")
+ 
++if(CMAKE_SYSTEM_PROCESSOR STREQUAL "loongarch64")
++  # Avoid retaining unused kernel launch dependencies via exception tables.
++  set_property(SOURCE enqueue-test.cc APPEND PROPERTY COMPILE_OPTIONS -fno-exceptions)
++endif()
+ rccl_add_micro_binary(rccl-UnitTestsMicroEnqueue ${_enq_common_args})
+ if(_ENQ_BUILD_DEVLINKER)
+   rccl_add_micro_binary(rccl-UnitTestsMicroEnqueue-devlinker ${_enq_common_args})

@@ -1,0 +1,18 @@
+From 1d3da51ff0c12971f7539b157a305834259fe115 Mon Sep 17 00:00:00 2001
+From: TheRock LoongArch <loongarch@localhost>
+Date: Sun, 29 Nov 2026 21:45:47 +0800
+Subject: [PATCH] rocprofiler-systems: select the requested Python interpreter
+
+---
+diff --git a/projects/rocprofiler-systems/source/python/CMakeLists.txt b/projects/rocprofiler-systems/source/python/CMakeLists.txt
+index 08633802581..e4fdce541fe 100644
+--- a/projects/rocprofiler-systems/source/python/CMakeLists.txt
++++ b/projects/rocprofiler-systems/source/python/CMakeLists.txt
+@@ -122,6 +122,7 @@ rocprofiler_systems_python_console_script("${BINARY_NAME_PREFIX}-python" "rocpro
+ set(_INDEX 0)
+ foreach(_VERSION ${ROCPROFSYS_PYTHON_VERSIONS})
+     list(GET ROCPROFSYS_PYTHON_ROOT_DIRS ${_INDEX} Python3_ROOT_DIR)
++    set(Python3_EXECUTABLE "${Python3_ROOT_DIR}/bin/python${_VERSION}")
+     rocprofiler_systems_pybind11_add_module(
+         libpyrocprofiler-systems-${_VERSION}
+         PYTHON_VERSION ${_VERSION}

@@ -1,0 +1,127 @@
+From 9c6656be5345393a1121cab0cc015e62e5b6ba4e Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?=E5=90=B4=E5=B0=8F=E7=99=BD?= <296015668@qq.com>
+Date: Sun, 29 Nov 2026 21:35:23 +0800
+Subject: [PATCH] Support LoongArch runtime trap context and lock
+
+Use the LoongArch ucontext PC and implement the runtime lock using acquire/release atomics. Validate the default all build and native multithreaded lock behavior.
+---
+ dyninstAPI_RT/CMakeLists.txt             |  2 ++
+ dyninstAPI_RT/src/RTcommon.c             |  5 ++++
+ dyninstAPI_RT/src/RTlinux.c              |  2 ++
+ dyninstAPI_RT/src/RTthread-loongarch64.c | 16 +++++++++++
+ dyninstAPI_RT/tests/loongarch64-lock.c   | 36 ++++++++++++++++++++++++
+ 5 files changed, 61 insertions(+)
+ create mode 100644 dyninstAPI_RT/src/RTthread-loongarch64.c
+ create mode 100644 dyninstAPI_RT/tests/loongarch64-lock.c
+
+diff --git a/dyninstAPI_RT/CMakeLists.txt b/dyninstAPI_RT/CMakeLists.txt
+index 4ff4e9fcf..1920b061d 100644
+--- a/dyninstAPI_RT/CMakeLists.txt
++++ b/dyninstAPI_RT/CMakeLists.txt
+@@ -41,6 +41,8 @@ if(DYNINST_OS_UNIX)
+     list(APPEND _sources src/RTthread-powerpc.c src/RTthread-powerpc-asm.S)
+   elseif(DYNINST_ARCH_aarch64)
+     list(APPEND _sources src/RTthread-aarch64.c)
++  elseif(DYNINST_ARCH_loongarch64)
++    list(APPEND _sources src/RTthread-loongarch64.c)
+   endif()
+ 
+   if(DYNINST_ARCH_x86_64)
+diff --git a/dyninstAPI_RT/src/RTcommon.c b/dyninstAPI_RT/src/RTcommon.c
+index f27cd56ec..5c3a8f7a4 100644
+--- a/dyninstAPI_RT/src/RTcommon.c
++++ b/dyninstAPI_RT/src/RTcommon.c
+@@ -615,8 +615,13 @@ int tc_lock_init(tc_lock_t *t)
+ 
+ int tc_lock_unlock(tc_lock_t *t)
+ {
++#if defined(arch_loongarch64)
++  __atomic_store_n(&t->tid, (dyntid_t) DYNINST_INITIAL_LOCK_PID, __ATOMIC_RELAXED);
++  __atomic_store_n(&t->mutex, 0, __ATOMIC_RELEASE);
++#else
+   t->tid = (dyntid_t) DYNINST_INITIAL_LOCK_PID;
+   t->mutex = 0;
++#endif
+   return 0;
+ }
+ 
+diff --git a/dyninstAPI_RT/src/RTlinux.c b/dyninstAPI_RT/src/RTlinux.c
+index dde8c3153..567cab37a 100644
+--- a/dyninstAPI_RT/src/RTlinux.c
++++ b/dyninstAPI_RT/src/RTlinux.c
+@@ -339,6 +339,8 @@ int DYNINST_am_initial_thread( dyntid_t tid ) {
+ 	//#warning "UC_PC: in aarch64, pc is not directly accessable."
+ 	//aarch64 pc is not one of 31 GPRs, but an independent reg
+ 	#define UC_PC(x) x->uc_mcontext.pc
++#elif defined(arch_loongarch64)
++  #define UC_PC(x) ((x)->uc_mcontext.__pc)
+ #endif // UC_PC
+ 
+ extern volatile unsigned long dyninstTrapTableUsed;
+diff --git a/dyninstAPI_RT/src/RTthread-loongarch64.c b/dyninstAPI_RT/src/RTthread-loongarch64.c
+new file mode 100644
+index 000000000..142c2ffa4
+--- /dev/null
++++ b/dyninstAPI_RT/src/RTthread-loongarch64.c
+@@ -0,0 +1,16 @@
++/* Copyright (c) 2026 Dyninst contributors.
++ * SPDX-License-Identifier: LGPL-2.1-or-later */
++#include "dyninstAPI_RT/src/RTthread.h"
++
++int tc_lock_lock(tc_lock_t *lock)
++{
++   const dyntid_t self = dyn_pthread_self();
++   if (__atomic_load_n(&lock->tid, __ATOMIC_RELAXED) == self)
++      return DYNINST_DEAD_LOCK;
++   while (__atomic_exchange_n(&lock->mutex, 1, __ATOMIC_ACQUIRE)) {
++      if (__atomic_load_n(&lock->tid, __ATOMIC_RELAXED) == self)
++         return DYNINST_DEAD_LOCK;
++   }
++   __atomic_store_n(&lock->tid, self, __ATOMIC_RELAXED);
++   return 0;
++}
+diff --git a/dyninstAPI_RT/tests/loongarch64-lock.c b/dyninstAPI_RT/tests/loongarch64-lock.c
+new file mode 100644
+index 000000000..c6e88962a
+--- /dev/null
++++ b/dyninstAPI_RT/tests/loongarch64-lock.c
+@@ -0,0 +1,36 @@
++/* Native LoongArch runtime lock contention and reentrancy test. */
++#include "dyninstAPI_RT/h/dyninstRTExport.h"
++#include <pthread.h>
++#include <stdint.h>
++#include <stdio.h>
++
++static DECLARE_DYNINST_LOCK(lock);
++static uint64_t counter;
++enum { workers = 8, iterations = 20000 };
++static void *worker(void *unused)
++{
++   (void)unused;
++   for (unsigned i = 0; i < iterations; ++i) {
++      if (dyninst_lock(&lock) != 0) return (void *)1;
++      ++counter;
++      dyninst_unlock(&lock);
++   }
++   return NULL;
++}
++int main(void)
++{
++   pthread_t threads[workers];
++   dyninst_init_lock(&lock);
++   if (dyninst_lock(&lock) != 0 || dyninst_lock(&lock) != DYNINST_DEAD_LOCK) return 1;
++   dyninst_unlock(&lock);
++   for (unsigned i = 0; i < workers; ++i)
++      if (pthread_create(&threads[i], NULL, worker, NULL)) return 2;
++   for (unsigned i = 0; i < workers; ++i) {
++      void *result = NULL;
++      if (pthread_join(threads[i], &result) || result) return 3;
++   }
++   if (counter != (uint64_t)workers * iterations) return 4;
++   dyninst_free_lock(&lock);
++   printf("LoongArch runtime lock: counter=%llu, reentrancy rejected\n", (unsigned long long)counter);
++   return 0;
++}
+-- 
+2.47.3
+

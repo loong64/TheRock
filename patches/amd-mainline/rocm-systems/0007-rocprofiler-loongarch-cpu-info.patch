@@ -1,0 +1,39 @@
+From 30e6ef47bf9d7bcc5d49e73f386a878699bce882 Mon Sep 17 00:00:00 2001
+From: TheRock contributors <therockbot@amd.com>
+Date: Thu, 19 Nov 2026 13:21:41 +0800
+Subject: [PATCH] rocprofiler: recognize LoongArch CPU information
+
+---
+diff --git a/projects/rocprofiler-sdk/source/lib/rocprofiler-sdk/platform/gnulinux/agent.cpp b/projects/rocprofiler-sdk/source/lib/rocprofiler-sdk/platform/gnulinux/agent.cpp
+index 52d0dd2e616..a82ccdd3b22 100644
+--- a/projects/rocprofiler-sdk/source/lib/rocprofiler-sdk/platform/gnulinux/agent.cpp
++++ b/projects/rocprofiler-sdk/source/lib/rocprofiler-sdk/platform/gnulinux/agent.cpp
+@@ -139,6 +139,10 @@ parse_cpu_info()
+ 
+     for(const auto& bitr : processor_blocks)
+     {
++#if defined(__loongarch_lp64)
++        if(bitr.size() != 0 && bitr[0].find("system type") == 0)
++            continue;
++#endif
+         auto info_v = cpu_info{};
+         for(const auto& itr : bitr)
+         {
+@@ -207,6 +211,17 @@ parse_cpu_info()
+                     info_v.model_name =
+                         sdk::parse::strip(std::string{info_v.model_name}, " \t\n\v\f\r");
+                 }
++#elif defined(__loongarch_lp64)
++                else if(itr.find("Model Name") == 0)
++                    info_v.model_name = value;
++                else if(itr.find("package") == 0)
++                    info_v.physical_id = get_stol(value);
++                else if(itr.find("core") == 0)
++                    info_v.core_id = get_stol(value);
++                else if(itr.find("global_id") == 0)
++                    info_v.apicid = get_stol(value);
++                else if(itr.find("CPU Family") == 0)
++                    info_v.vendor_id = value;
+ #endif
+             }
+             else

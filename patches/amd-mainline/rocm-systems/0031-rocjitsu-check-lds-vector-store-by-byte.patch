@@ -1,0 +1,31 @@
+From 94b092fd20f556e9f84a0c225b0770e224631389 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?=E5=90=B4=E5=B0=8F=E7=99=BD?= <296015668@qq.com>
+Date: Sat, 2 Jan 2027 09:02:51 +0800
+Subject: [PATCH] rocjitsu: verify vector stores byte by byte across the LDS
+ boundary
+
+Check each stored byte independently of bulk reads. This avoids a GCC 14 stringop-overflow false positive in the inlined bulk read at -O3.
+---
+ emulation/rocjitsu/tests/lds_test.cpp | 6 ++----
+ 1 file changed, 2 insertions(+), 4 deletions(-)
+
+diff --git a/emulation/rocjitsu/tests/lds_test.cpp b/emulation/rocjitsu/tests/lds_test.cpp
+index 9a69d93..75f33b1 100644
+--- a/emulation/rocjitsu/tests/lds_test.cpp
++++ b/emulation/rocjitsu/tests/lds_test.cpp
+@@ -68,10 +68,8 @@ TEST(LdsTest, VectorAccessesCrossBackingBoundaryLazily) {
+   bytes = {0x11, 0x22, 0x33, 0x44};
+   lds.vector_store(addrs.data(), 1, bytes.size(), 1, bytes.data());
+   EXPECT_GT(lds.materialized_size_bytes(), boundary);
+-  std::array<uint8_t, 4> stored{};
+-  static_cast<const Lds &>(lds).read(static_cast<uint32_t>(boundary - 1), stored.data(),
+-                                     static_cast<uint32_t>(stored.size()));
+-  EXPECT_EQ(stored, bytes);
++  for (size_t i = 0; i < bytes.size(); ++i)
++    EXPECT_EQ(lds.read8(static_cast<uint32_t>(addrs[0] + i)), bytes[i]);
+ }
+ 
+ TEST(LdsTest, WritesGrowBackingAndOutOfBoundsWritesDoNot) {
+-- 
+2.47.3
+

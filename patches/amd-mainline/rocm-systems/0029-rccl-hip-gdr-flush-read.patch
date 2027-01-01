@@ -1,0 +1,30 @@
+From 1615645479d5395e120e752e500a6be4472f7ddc Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?=E5=90=B4=E5=B0=8F=E7=99=BD?= <296015668@qq.com>
+Date: Tue, 29 Dec 2026 16:14:49 +0800
+Subject: [PATCH] rccl: read the HIP GDR flush word on non-x86 hosts
+
+---
+ projects/rccl/src/include/gdrwrap.h | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/projects/rccl/src/include/gdrwrap.h b/projects/rccl/src/include/gdrwrap.h
+index 805c0808a3d..685080aa275 100644
+--- a/projects/rccl/src/include/gdrwrap.h
++++ b/projects/rccl/src/include/gdrwrap.h
+@@ -249,6 +249,13 @@ static ncclResult_t ncclGdrCudaCopy(void *gdrHandle, T* dst, T* src, size_t nele
+   return ncclSuccess;
+ }
+ 
++static ncclResult_t ncclGdrCudaRead(void*, void* dst, const void* src, size_t size) {
++  // HIP exposes the flush word directly. The read must survive even when its result is unused.
++  if (size != sizeof(uint64_t)) return ncclInvalidArgument;
++  *static_cast<uint64_t*>(dst) = *static_cast<const volatile uint64_t*>(src);
++  return ncclSuccess;
++}
++
+ static ncclResult_t ncclGdrCudaFree(void* gdrHandle, struct ncclMemManager* manager) {
+   gdr_mem_desc_t *md = (gdr_mem_desc_t*)gdrHandle;
+   NCCLCHECK(ncclCudaFree(md->gdrDevMem, manager));
+-- 
+2.47.3
+
